@@ -20,13 +20,13 @@ def panel(x, y, w, h, fill, stroke):
 
 class RouteLifecycle(Scene):
     def construct(self):
-        self.add(label("BGPCONSOLE   /   CONTROLLER TEST", -6.55, 3.48, 17, TEAL, True),
+        self.add(label("BGPGEN   /   CONTROLLER TEST", -6.55, 3.48, 17, TEAL, True),
                  label("Two prefixes out, one summary back", -6.55, 2.85, 37, INK, True),
                  label("Test policy: advertise the aggregate back to this peer.", -6.55, 2.28, 22, MUTED))
 
         sender, controller = -1.95, 4.75
         self.add(label("STEP", -6.55, 1.62, 17, TEAL, True))
-        for x, name, fill, ink in [(sender, "BgpConsole", TINT, INK),
+        for x, name, fill, ink in [(sender, "BgpGen", TINT, INK),
                                     (controller, "BGP controller", NAVY, "#ffffff")]:
             self.add(panel(x, 1.62, 3.12, .57, fill, BORDER if x == sender else NAVY),
                      Text(name, font="Arial", font_size=23, weight="BOLD", color=ink).move_to([x, 1.62, 0]),

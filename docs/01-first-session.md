@@ -13,14 +13,14 @@ flowchart LR
 **1. Start the receiver** in terminal 1. Wait for `Listening on 127.0.0.1:42179`.
 
 ```shell
-dotnet run -c Release --project src/BgpConsole -- --config docs/examples/receiver/peers.json --output received.csv
+dotnet run -c Release --project src/BgpGen -- --config docs/examples/receiver/peers.json --output received.csv
 ```
 
 **2. Start the sender** in terminal 2. It announces the two prefixes in
 [routes.csv](examples/routes.csv) as soon as the session opens.
 
 ```shell
-dotnet run -c Release --project src/BgpConsole -- --config docs/examples/peers.json --commands
+dotnet run -c Release --project src/BgpGen -- --config docs/examples/peers.json --commands
 ```
 
 **3. Withdraw one prefix.** In terminal 2, copy the `session` value from the
@@ -41,12 +41,12 @@ withdraw  203.0.113.0/25
 ```
 
 Press Ctrl+C in both terminals. For another run, choose a new `--output`
-filename; BgpConsole does not overwrite existing dumps.
+filename; BgpGen does not overwrite existing dumps.
 
 ## Stopping and reconnecting
 
 Use `--help` for syntax. Status and errors go to stderr. After the CSV ends,
-the session stays connected. If the peer disconnects, BgpConsole can reconnect
+the session stays connected. If the peer disconnects, BgpGen can reconnect
 and replay the CSV from row one. **Ctrl+C** shuts down the listener and active
 connections. Exit codes: `0` for normal shutdown/help, `2` for invalid command
 syntax, `1` for invalid config, file or startup failure. CSV syntax is validated

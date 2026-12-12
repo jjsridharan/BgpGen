@@ -1,6 +1,6 @@
-# BgpConsole
+# BgpGen
 
-BgpConsole is a BGP route generator written in C# for fast, memory-efficient
+BgpGen is a BGP route generator written in C# for fast, memory-efficient
 scale testing with millions of IPv4 and IPv6 routes.
 
 ## What does a BGP controller test look like?
@@ -11,7 +11,7 @@ what to advertise back. One example is [Route Aggregation as a Service
 compares routes from multiple routers, finds common prefixes, and returns
 smaller routing tables to those routers.
 
-![Before: four routers peer with the controller. After: four BgpConsole peers establish the same sessions, whether hosted by one process or several.](docs/architecture/controller-test.png)
+![Before: four routers peer with the controller. After: four BgpGen peers establish the same sessions, whether hosted by one process or several.](docs/architecture/controller-test.png)
 
 To test an aggregation policy, have A and B each announce one of two adjacent
 prefixes. C and D record what the controller advertises to them. If the policy calls
@@ -22,33 +22,33 @@ and routes to measure how long the controller takes to converge.
 ## Why a BGP speaker instead of a router?
 
 For this test, the controller needs a peer that speaks BGP, not a router that
-forwards traffic. BgpConsole plays that peer. It does not maintain a routing information base
+forwards traffic. BgpGen plays that peer. It does not maintain a routing information base
 (RIB), select the best path, or forward packets. The routing decisions belong
 to the controller under test.
 
 Skipping that work reduces CPU and memory overhead. Run all peers in one
-BgpConsole process on a Linux VM, or split them across processes, VMs, or
+BgpGen process on a Linux VM, or split them across processes, VMs, or
 containers. The controller sees the same BGP sessions either way.
 
 ## Architecture
 
-![Two independent peers share a route snapshot in one BgpConsole process and exchange BGP updates with the same controller.](docs/architecture/peer-topology.png)
+![Two independent peers share a route snapshot in one BgpGen process and exchange BGP updates with the same controller.](docs/architecture/peer-topology.png)
 
-BgpConsole parses each distinct route CSV once. Each peer replays its routes
+BgpGen parses each distinct route CSV once. Each peer replays its routes
 using the capabilities negotiated on its own connection. If one peer reconnects,
 it starts its replay again without restarting the others.
 
 ### Two prefixes out, one summary back
 
-![BgpConsole sends two adjacent /25 prefixes after TCP and BGP setup. The controller applies its aggregation policy and announces the /24 back; BgpConsole records it in received.csv.](docs/architecture/route-lifecycle.gif)
+![BgpGen sends two adjacent /25 prefixes after TCP and BGP setup. The controller applies its aggregation policy and announces the /24 back; BgpGen records it in received.csv.](docs/architecture/route-lifecycle.gif)
 
 In this test, the controller is configured to advertise the summary back to
 the same peer. [Architecture details](docs/architecture/README.md).
 
 ## Test a route change
 
-After BgpConsole sends its initial CSV announcements, you can announce or
-withdraw prefixes on the same established session. Start BgpConsole with
+After BgpGen sends its initial CSV announcements, you can announce or
+withdraw prefixes on the same established session. Start BgpGen with
 `--commands` and wait for `ready`. To test what happens to the `/24` summary
 when one `/25` disappears, replace `SESSION` with the session ID from that
 event and send this line on stdin:
@@ -67,7 +67,7 @@ ADD-PATH, announce both paths, then withdraw just one by its path ID. You can
 also test IPv6 unicast, IPv4 routes with IPv6 next hops, and how the controller
 handles a delayed End-of-RIB marker. See [protocol options and examples](docs/05-protocol-options.md).
 
-## Benchmarks: BgpConsole vs. ExaBGP
+## Benchmarks: BgpGen vs. ExaBGP
 
 **Setup.** Each peer announced equal numbers of IPv4 and IPv6 routes to one
 BGP controller. We ran the generators separately, one process per generator VM.
@@ -84,14 +84,14 @@ and route parsing, not controller convergence.
 
 20,000 routes per peer. Same generator VM for both tools; one run per cell.
 
-| Peers | Announcements | BgpConsole | ExaBGP 5.0.15 |
+| Peers | Announcements | BgpGen | ExaBGP 5.0.15 |
 |---:|---:|---:|---:|
 | 16 | 320K | 1.255 s | 95.742 s |
 | 32 | 640K | 1.982 s | 191.360 s |
 | 64 | 1.28M | 5.410 s | 394.087 s |
 | 96 | 1.92M | 7.185 s | 579.420 s |
 
-### Multiple VMs · BgpConsole scale-out
+### Multiple VMs · BgpGen scale-out
 
 | Generator VMs | Peers | Routes per peer | Announcements | Elapsed |
 |---:|---:|---:|---:|---:|

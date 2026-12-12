@@ -27,7 +27,7 @@ prefix,next_hop,as_path,origin,local_pref,communities
 ```
 
 `LOCAL_PREF` is **well-known discretionary**, but must accompany route
-announcements on iBGP sessions. When the local and peer AS match, BgpConsole
+announcements on iBGP sessions. When the local and peer AS match, BgpGen
 sends the unsigned 32-bit override or defaults to 100. On ordinary eBGP it
 omits LOCAL_PREF even if specified. `COMMUNITIES` is **optional transitive**:
 each `high:low` pair contains two decimal 16-bit integers. Omit or leave the

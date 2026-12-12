@@ -1,4 +1,4 @@
-# BgpConsole guide
+# BgpGen guide
 
 [Architecture overview and animated session walkthrough](architecture/README.md)
 

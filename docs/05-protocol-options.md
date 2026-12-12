@@ -120,7 +120,7 @@ A header-only CSV is a successful empty load. A failed load does not trigger
 automatic EOR. Disconnect cancels pending delays; reconnect starts a fresh replay.
 
 Received markers are reported on stderr, not as route rows in `output`. The
-wire markers have no path IDs even when ADD-PATH is active. **BgpConsole
+wire markers have no path IDs even when ADD-PATH is active. **BgpGen
 supports sending and receiving End-of-RIB (EOR), but does not support Graceful
 Restart (GR) or Long-Lived Graceful Restart (LLGR).** It does not advertise
 either restart capability or retain stale routes as a helper. Use it to verify

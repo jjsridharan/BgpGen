@@ -1,6 +1,6 @@
-# BgpConsole: initial specification
+# BgpGen: initial specification
 
-BgpConsole is an open-source .NET command-line application for exercising a
+BgpGen is an open-source .NET command-line application for exercising a
 BGP peer. Give it a neighbor and a route file: it establishes a real session
 and advertises the file's routes as quickly as the peer can accept them. An
 optional output file records what the neighbor advertises back.

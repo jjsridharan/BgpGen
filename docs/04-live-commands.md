@@ -1,11 +1,11 @@
 # 04. Send live commands
 
-There are only two BGP peers: **BgpConsole** and **the peer under test**.
+There are only two BGP peers: **BgpGen** and **the peer under test**.
 In the [loopback walkthrough](01-first-session.md), the remote peer is a second
-BgpConsole process. In a controller test, it is the BGP controller itself.
+BgpGen process. In a controller test, it is the BGP controller itself.
 
-Start the local BgpConsole with `--commands` in addition to `--config`. Type
-JSON commands in its terminal or pipe them in from a script (stdin). BgpConsole
+Start the local BgpGen with `--commands` in addition to `--config`. Type
+JSON commands in its terminal or pipe them in from a script (stdin). BgpGen
 prints replies on stdout and logs on stderr. No third peer or command server
 is needed. A header-only CSV is valid if all routes will be dynamic.
 
@@ -21,14 +21,14 @@ is needed. A header-only CSV is valid if all routes will be dynamic.
    ```
 
 3. Read the result: `{"id":"a1","session":"SESSION","status":"written"}`.
-   `written` means BgpConsole completed its local write; it is not an acknowledgment
-   from the remote peer. In the loopback example, check the remote BgpConsole's
+   `written` means BgpGen completed its local write; it is not an acknowledgment
+   from the remote peer. In the loopback example, check the remote BgpGen's
    `output` file for the route. The command ID is for correlation, **not**
    deduplication. Repeating an announcement, even unchanged, sends it again.
 
 ```mermaid
 sequenceDiagram
-    participant B as BgpConsole
+    participant B as BgpGen
     participant P as Remote BGP peer
     Note over B: Prints ready with the session ID
     Note over B: You type the announce command here

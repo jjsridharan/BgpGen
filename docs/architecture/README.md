@@ -7,23 +7,23 @@ repeat for each peer. Dashed arrows mark optional paths. The bottom section
 follows traffic in the opposite direction on the **same TCP connection**;
 receiving runs concurrently with sending, not after replay.
 
-**At startup.** The [host](../../src/BgpConsole/Program.cs) validates the peer
+**At startup.** The [host](../../src/BgpGen/Program.cs) validates the peer
 definitions and loads one read-only snapshot per distinct route file. Peers that
 reference different files use different snapshots.
 
 **At connection time.** Peers bound to the same local endpoint share a TCP listener.
-The host dispatches incoming connections by remote IP. Each [session manager](../../src/BgpConsole/BgpPeerSessionManager.cs)
+The host dispatches incoming connections by remote IP. Each [session manager](../../src/BgpGen/BgpPeerSessionManager.cs)
 accepts connections and, unless configured as passive, also dials its peer.
 The manager negotiates capabilities and runs its own replay and timers.
 
 ## Two prefixes out, one summary back
 
-![BgpConsole opens TCP, exchanges OPEN and KEEPALIVE messages with the controller, sends two adjacent /25 prefixes, and records the returned /24 in received.csv.](route-lifecycle.gif)
+![BgpGen opens TCP, exchanges OPEN and KEEPALIVE messages with the controller, sends two adjacent /25 prefixes, and records the returned /24 in received.csv.](route-lifecycle.gif)
 
-BgpConsole reads `203.0.113.0/25` and `203.0.113.128/25` from `announcements.csv`.
-The **controller**, not BgpConsole, is configured to aggregate them and advertise
+BgpGen reads `203.0.113.0/25` and `203.0.113.128/25` from `announcements.csv`.
+The **controller**, not BgpGen, is configured to aggregate them and advertise
 `203.0.113.0/24` back to this peer. The final row shows the action and prefix
-columns in BgpConsole's receive dump. It confirms receipt, not forwarding-table installation.
+columns in BgpGen's receive dump. It confirms receipt, not forwarding-table installation.
 
 ## Regenerate the visuals
 

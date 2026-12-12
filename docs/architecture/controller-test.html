@@ -14,7 +14,7 @@
 </style>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" role="img" aria-labelledby="title description">
   <title id="title">Same controller, same four BGP sessions</title>
-  <desc id="description">In both panels, peers A, B, C and D connect to the same controller. Four router instances on the left become four software peers on the right. One BgpConsole process can host all four, or multiple processes can share the workload.</desc>
+  <desc id="description">In both panels, peers A, B, C and D connect to the same controller. Four router instances on the left become four software peers on the right. One BgpGen process can host all four, or multiple processes can share the workload.</desc>
   <defs>
     <g id="topology">
       <path d="M92 124 L229 175 M92 260 L229 209 M363 175 L500 124 M363 209 L500 260"
@@ -35,7 +35,7 @@
     </g>
   </defs>
   <rect width="1280" height="520" fill="#fbfcfd"/>
-  <text x="40" y="46" class="eyebrow">BGPCONSOLE  /  CONTROLLER TEST</text>
+  <text x="40" y="46" class="eyebrow">BGPGEN  /  CONTROLLER TEST</text>
   <text x="40" y="96" class="title">Same controller, same four BGP sessions</text>
   <g transform="translate(40 130)">
     <rect width="590" height="354" rx="16" fill="white" stroke="#acc3ca" stroke-width="2"/>
@@ -51,7 +51,7 @@
   <g transform="translate(650 130)">
     <rect width="590" height="354" rx="16" fill="white" stroke="#88adae" stroke-width="2"/>
     <text x="24" y="38" class="eyebrow">AFTER</text>
-    <text x="24" y="73" class="heading">Four BgpConsole peers</text>
+    <text x="24" y="73" class="heading">Four BgpGen peers</text>
     <use href="#topology"/>
     <g transform="translate(20 100)"><use href="#software"/><text x="36" y="34" class="endpoint">Peer A</text></g>
     <g transform="translate(20 236)"><use href="#software"/><text x="36" y="34" class="endpoint">Peer B</text></g>

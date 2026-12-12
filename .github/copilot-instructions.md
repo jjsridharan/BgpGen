@@ -1,4 +1,4 @@
-# BgpConsole coding guidelines
+# BgpGen coding guidelines
 
 - Target .NET 10. Use async APIs for I/O and pass cancellation tokens through to the underlying operation. Keep parsing and encoding synchronous.
 - Use wire-valued enums for protocol choices (message types, capability codes, AFI/SAFI, flags), not unexplained numeric IDs. Convert at wire boundaries and preserve unknown codes. Lengths, offsets, counts, AS numbers, and timers are quantities, not enums. Keep independent wire-test vectors literal.

@@ -2,7 +2,7 @@
 
 The [sample config](examples/peers.json) uses loopback and unprivileged ports.
 Start a peer listening on `127.0.0.1:42179` in AS 64513, expecting AS 64512.
-BgpConsole listens on port 1179 and also dials the peer unless `passive` is
+BgpGen listens on port 1179 and also dials the peer unless `passive` is
 true. With a remote router, use the actual peer and local bind addresses.
 The [sample routes](examples/routes.csv) are announced as supplied: no implicit
 AS prepend or next-hop rewrite.
