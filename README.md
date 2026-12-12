@@ -1,7 +1,10 @@
 # BgpGen
 
-BgpGen is a BGP route generator written in C# for fast, memory-efficient
+BgpGen is a BGP route generator written in C# for [fast](#benchmarks-bgpgen-vs-exabgp), memory-efficient
 scale testing with millions of IPv4 and IPv6 routes.
+It runs on both Linux and Windows with .NET 10.
+
+**[Run your first BGP session](docs/01-first-session.md)** — connect two peers on loopback, announce a route, and verify a withdrawal. No router or admin privileges needed.
 
 ## What does a BGP controller test look like?
 
@@ -103,3 +106,7 @@ and route parsing, not controller convergence.
 its time budget. Its 1.92-million-announcement run took 9 minutes 39 seconds.
 The larger workloads were not tested with ExaBGP; this is not a capacity limit.
 [Measurement details and peer placement](docs/benchmarks.md).
+
+---
+
+[User guide](docs/README.md) · [Examples](docs/examples/) · [Tests](tests/BgpGen.Tests/)

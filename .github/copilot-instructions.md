@@ -1,4 +1,43 @@
-# BgpGen coding guidelines
+# Working with BgpGen
+
+## Changing BgpGen
+
+BgpGen is a BGP speaker and route generator, not a router. Keep route selection,
+RIB management and forwarding in the system under test. Preserve CLI flags, the
+`peers.json` format and live-command JSON unless the task explicitly changes them.
+
+| Task | Start in [src/BgpGen](../src/BgpGen/) | Check in [tests/BgpGen.Tests](../tests/BgpGen.Tests/) |
+|---|---|---|
+| Peer settings, file paths, multi-peer startup | `PeerConfig.cs`, `Program.cs` | `CliTests.MultiPeer.cs` |
+| Session establishment, timers, reconnects | `BgpPeerSessionManager.cs` | `BgpPeerSessionManagerTests.cs` |
+| Route replay and UPDATE encoding | `BgpRouteFileSource.cs`, `BgpUpdateMessage.cs` | `BgpUpdateMessageTests.cs`, `CliTests.cs` |
+| Live announce and withdraw | `BgpLiveCommands.cs` | `CliTests.LiveCommands.cs` |
+
+## Running the binary
+
+Use the .NET 10 SDK. From the repository root on Linux or Windows:
+
+```shell
+dotnet build BgpGen.slnx -c Release
+dotnet src/BgpGen/bin/Release/net10.0/BgpGen.dll --help
+```
+
+Default to the [two-peer loopback walkthrough](../docs/01-first-session.md).
+To exercise the **built DLL**, use these commands in separate terminals. Start
+the receiver first; use a fresh output filename on each run.
+
+```shell
+dotnet src/BgpGen/bin/Release/net10.0/BgpGen.dll --config docs/examples/receiver/peers.json --output received.csv
+dotnet src/BgpGen/bin/Release/net10.0/BgpGen.dll --config docs/examples/peers.json --commands
+```
+
+For [live commands](../docs/04-live-commands.md), wait for `ready`: the initial
+CSV writes have finished locally. Use that event's session ID. `written` means
+the local write succeeded; check the **receiver's CSV** to demonstrate receipt.
+Stop both processes when done. Do not target an external controller or launch a
+scale test without explicit authorization for the target and workload.
+
+## Coding guidelines
 
 - Target .NET 10. Use async APIs for I/O and pass cancellation tokens through to the underlying operation. Keep parsing and encoding synchronous.
 - Use wire-valued enums for protocol choices (message types, capability codes, AFI/SAFI, flags), not unexplained numeric IDs. Convert at wire boundaries and preserve unknown codes. Lengths, offsets, counts, AS numbers, and timers are quantities, not enums. Keep independent wire-test vectors literal.
