@@ -1,44 +1,105 @@
 # BgpConsole
 
-Run one or more BGP test peers from one .NET process. Announce IPv4 and IPv6
-routes from CSV, send live announcements and withdrawals, and record what the
-other peer actually receives.
+BgpConsole is a BGP route generator written in C# for fast, memory-efficient
+scale testing with millions of IPv4 and IPv6 routes.
 
-**[Start here: your first BGP session](docs/01-first-session.md).**
-Run two peers on loopback with the .NET 10 SDK. No router or admin access needed.
+## What does a BGP controller test look like?
 
-## User guide
+A BGP controller learns routes from its peers and applies policy to decide
+what to advertise back. One example is [Route Aggregation as a Service
+(US12689586B2)](https://patents.google.com/patent/US12689586B2/en): the service
+compares routes from multiple routers, finds common prefixes, and returns
+smaller routing tables to those routers.
 
-| Chapter | Topics |
-|---|---|
-| [01. Your first BGP session](docs/01-first-session.md) | Start two loopback peers, verify announcements and a withdrawal, stop and reconnect. |
-| [02. Configure peers](docs/02-peer-configuration.md) | Peer identity, addresses, ports, AS numbers, hold timers, passive mode, file paths and multi-peer setup. |
-| [03. Routes and receipts](docs/03-routes-and-receipts.md) | Route CSV fields, `LOCAL_PREF`, standard communities and the receive dump. |
-| [04. Live commands](docs/04-live-commands.md) | Readiness, session IDs, JSON announcements and withdrawals, acknowledgments and errors. |
-| [05. Optional protocol features](docs/05-protocol-options.md) | IPv6 unicast, IPv4 with IPv6 next hops, ADD-PATH and End-of-RIB. |
+![Before: four routers peer with the controller. After: four BgpConsole peers establish the same sessions, whether hosted by one process or several.](docs/architecture/controller-test.png)
 
-[Runnable examples](docs/examples/) · [Protocol specification](SPEC.md)
+To test an aggregation policy, have A and B each announce one of two adjacent
+prefixes. C and D record what the controller advertises to them. If the policy calls
+for a summary, check that the receiving peer sees it. Then withdraw one prefix
+and check that the new advertisements match the policy. Repeat with more peers
+and routes to measure how long the controller takes to converge.
 
-## How does it compare with ExaBGP?
+## Why a BGP speaker instead of a router?
 
-One generator process on one VM emulated 96 peers, each announcing 10,000 IPv4
-and 10,000 IPv6 host routes. Each passing run verified 1.92 million inputs at
-the router and 1.92 million reflected deliveries at the receivers.
+For this test, the controller needs a peer that speaks BGP, not a router that
+forwards traffic. BgpConsole plays that peer. It does not maintain a routing information base
+(RIB), select the best path, or forward packets. The routing decisions belong
+to the controller under test.
 
-| Time in seconds | BgpConsole (4 runs, min-max) | ExaBGP 5.0.15 (1 run) |
-|---|---:|---:|
-| Launch to first TCP SYN | 3.27-3.46 | 520.50 |
-| Launch to first route at router NIC | 3.33-3.50 | 520.70 |
-| Launch to last route at router NIC | 7.06-7.42 | 588.32 |
-| Launch to last reflected route recorded | 50.99-52.50 | 594.82 |
-| First TCP SYN to last reflected route recorded | 47.72-49.07 | 74.32 |
+Skipping that work reduces CPU and memory overhead. Run all peers in one
+BgpConsole process on a Linux VM, or split them across processes, VMs, or
+containers. The controller sees the same BGP sessions either way.
 
-Most of the difference was before the first connection attempt. Launch times
-include loading CSVs or ExaBGP static routes. Post-SYN times still include
-session establishment, reflection and receiver observation (per-prefix CSV vs.
-a per-UPDATE JSON observer), not just encoding.
+## Architecture
 
-Two earlier BgpConsole attempts on a different router build reached the full
-input count but had session resets before receiver verification finished.
-The cause was not established. The four passes above used disk-backed output
-without rebooting the generator between runs; they are not a capacity guarantee.
+![Two independent peers share a route snapshot in one BgpConsole process and exchange BGP updates with the same controller.](docs/architecture/peer-topology.png)
+
+BgpConsole parses each distinct route CSV once. Each peer replays its routes
+using the capabilities negotiated on its own connection. If one peer reconnects,
+it starts its replay again without restarting the others.
+
+### Two prefixes out, one summary back
+
+![BgpConsole sends two adjacent /25 prefixes after TCP and BGP setup. The controller applies its aggregation policy and announces the /24 back; BgpConsole records it in received.csv.](docs/architecture/route-lifecycle.gif)
+
+In this test, the controller is configured to advertise the summary back to
+the same peer. [Architecture details](docs/architecture/README.md).
+
+## Test a route change
+
+After BgpConsole sends its initial CSV announcements, you can announce or
+withdraw prefixes on the same established session. Start BgpConsole with
+`--commands` and wait for `ready`. To test what happens to the `/24` summary
+when one `/25` disappears, replace `SESSION` with the session ID from that
+event and send this line on stdin:
+
+```json
+{"id":"w1","session":"SESSION","op":"withdraw","prefix":"203.0.113.0/25"}
+```
+
+The session stays up. Check `received.csv` for the controller's response, then
+reannounce the `/25` to test recovery. See [live announcements and withdrawals](docs/04-live-commands.md).
+
+## Test BGP capabilities
+
+What happens when one of two paths to the same prefix disappears? Negotiate
+ADD-PATH, announce both paths, then withdraw just one by its path ID. You can
+also test IPv6 unicast, IPv4 routes with IPv6 next hops, and how the controller
+handles a delayed End-of-RIB marker. See [protocol options and examples](docs/05-protocol-options.md).
+
+## Benchmarks: BgpConsole vs. ExaBGP
+
+**Setup.** Each peer announced equal numbers of IPv4 and IPv6 routes to one
+BGP controller. We ran the generators separately, one process per generator VM.
+Elapsed time starts at the first generator launch and ends when the controller
+NIC sees the planned announcement count from every peer. It includes startup
+and route parsing, not controller convergence.
+
+| Azure VM role | SKU | vCPUs per VM | Memory per VM | VMs per run |
+|---|---|---:|---:|---:|
+| Generator (Linux) | `Standard_E16s_v6` | 16 | 128 GiB | 1–6 |
+| BGP controller (Windows) | `Standard_D96s_v6` | 96 | 384 GiB | 1 |
+
+### Single VM · head-to-head
+
+20,000 routes per peer. Same generator VM for both tools; one run per cell.
+
+| Peers | Announcements | BgpConsole | ExaBGP 5.0.15 |
+|---:|---:|---:|---:|
+| 16 | 320K | 1.255 s | 95.742 s |
+| 32 | 640K | 1.982 s | 191.360 s |
+| 64 | 1.28M | 5.410 s | 394.087 s |
+| 96 | 1.92M | 7.185 s | 579.420 s |
+
+### Multiple VMs · BgpConsole scale-out
+
+| Generator VMs | Peers | Routes per peer | Announcements | Elapsed |
+|---:|---:|---:|---:|---:|
+| 2 | 96 | 100K | 9.6M | 21.447 s |
+| 3 | 128 | 100K | 12.8M | 26.718 s |
+| 6 | 256 | 200K | **51.2M** | **89.905 s** |
+
+**Why stop the ExaBGP comparison at 96 peers?** To keep the benchmark within
+its time budget. Its 1.92-million-announcement run took 9 minutes 39 seconds.
+The larger workloads were not tested with ExaBGP; this is not a capacity limit.
+[Measurement details and peer placement](docs/benchmarks.md).

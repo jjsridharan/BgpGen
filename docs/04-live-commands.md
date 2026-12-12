@@ -1,8 +1,13 @@
 # 04. Send live commands
 
-Start the sender with `--commands` in addition to `--config`.
-The controller owns stdin and stdout; logs remain on stderr. No server port or
-route table is added. A header-only CSV is valid if all routes will be dynamic.
+There are only two BGP peers: **BgpConsole** and **the peer under test**.
+In the [loopback walkthrough](01-first-session.md), the remote peer is a second
+BgpConsole process. In a controller test, it is the BGP controller itself.
+
+Start the local BgpConsole with `--commands` in addition to `--config`. Type
+JSON commands in its terminal or pipe them in from a script (stdin). BgpConsole
+prints replies on stdout and logs on stderr. No third peer or command server
+is needed. A header-only CSV is valid if all routes will be dynamic.
 
 1. Read one JSON object per stdout line. Wait for `{"event":"ready","peer":"router-a","session":"..."}` for the intended peer.
    This means the initial CSV writes completed **locally**, not that the peer
@@ -16,20 +21,20 @@ route table is added. A header-only CSV is valid if all routes will be dynamic.
    ```
 
 3. Read the result: `{"id":"a1","session":"SESSION","status":"written"}`.
-   `written` means the frame write completed. Verify receipt at the receiver,
-   for example with the receiver's `output` file. The command ID is for correlation, **not**
+   `written` means BgpConsole completed its local write; it is not an acknowledgment
+   from the remote peer. In the loopback example, check the remote BgpConsole's
+   `output` file for the route. The command ID is for correlation, **not**
    deduplication. Repeating an announcement, even unchanged, sends it again.
 
 ```mermaid
 sequenceDiagram
-    participant C as Controller
-    participant S as Sender
-    participant R as Receiver
-    S-->>C: ready (session ID)
-    C->>S: announce (ID a1, session ID)
-    S-)R: BGP UPDATE
-    S-->>C: written (ID a1)
-    Note over R: Verify the announce row in the receive dump
+    participant B as BgpConsole
+    participant P as Remote BGP peer
+    Note over B: Prints ready with the session ID
+    Note over B: You type the announce command here
+    B-)P: BGP UPDATE announcing 198.51.100.0/24
+    Note over B: Prints written for command a1
+    Note over P: Check receipt here
 ```
 
 IPv6 uses the same syntax with IPv6 prefixes and next hops. IPv4 with an IPv6

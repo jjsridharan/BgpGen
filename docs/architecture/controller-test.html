@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Same controller, same four BGP sessions</title>
+<style>
+  body { margin: 0; background: white; font-family: Arial, sans-serif }
+  svg { display: block; width: min(100%, 1280px); height: auto; margin: auto }
+  text { fill: #18374a }
+  .eyebrow { font-size: 15px; font-weight: bold; letter-spacing: 1.8px; fill: #316a73 }
+  .title { font-size: 35px; font-weight: bold }
+  .heading { font-size: 25px; font-weight: bold }
+  .endpoint { font-size: 21px; font-weight: bold }
+  .note { font-size: 18px; fill: #425f70 }
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" role="img" aria-labelledby="title description">
+  <title id="title">Same controller, same four BGP sessions</title>
+  <desc id="description">In both panels, peers A, B, C and D connect to the same controller. Four router instances on the left become four software peers on the right. One BgpConsole process can host all four, or multiple processes can share the workload.</desc>
+  <defs>
+    <g id="topology">
+      <path d="M92 124 L229 175 M92 260 L229 209 M363 175 L500 124 M363 209 L500 260"
+            fill="none" stroke="#276789" stroke-width="3"/>
+      <rect x="204" y="152" width="184" height="80" rx="12" fill="#193c51"/>
+      <text x="296" y="185" text-anchor="middle" style="fill:white" class="endpoint">BGP controller</text>
+      <text x="296" y="211" text-anchor="middle" style="fill:#d7e9ef;font-size:18px">under test</text>
+    </g>
+    <g id="router">
+      <path d="M0 10 L9 0 H106 L115 10 Z" fill="#dbe5ea" stroke="#7493a4" stroke-width="1.5"/>
+      <rect y="10" width="115" height="46" rx="4" fill="white" stroke="#7493a4" stroke-width="1.5"/>
+      <path d="M11 45 h8 m4 0 h8 m4 0 h8" stroke="#7493a4" stroke-width="4"/>
+      <circle cx="102" cy="45" r="2.5" fill="#316a73"/>
+    </g>
+    <g id="software">
+      <rect width="115" height="55" rx="11" fill="#edf6f5" stroke="#59958e" stroke-width="2"/>
+      <path d="M12 19 l7 7 -7 7 m10 0 h7" fill="none" stroke="#316a73" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <rect width="1280" height="520" fill="#fbfcfd"/>
+  <text x="40" y="46" class="eyebrow">BGPCONSOLE  /  CONTROLLER TEST</text>
+  <text x="40" y="96" class="title">Same controller, same four BGP sessions</text>
+  <g transform="translate(40 130)">
+    <rect width="590" height="354" rx="16" fill="white" stroke="#acc3ca" stroke-width="2"/>
+    <text x="24" y="38" class="eyebrow">BEFORE</text>
+    <text x="24" y="73" class="heading">Four router instances</text>
+    <use href="#topology"/>
+    <g transform="translate(20 100)"><use href="#router"/><text x="11" y="33" class="endpoint">Router A</text></g>
+    <g transform="translate(20 236)"><use href="#router"/><text x="11" y="33" class="endpoint">Router B</text></g>
+    <g transform="translate(455 100)"><use href="#router"/><text x="11" y="33" class="endpoint">Router C</text></g>
+    <g transform="translate(455 236)"><use href="#router"/><text x="11" y="33" class="endpoint">Router D</text></g>
+    <text x="24" y="330" class="note">Each router runs its own routing stack.</text>
+  </g>
+  <g transform="translate(650 130)">
+    <rect width="590" height="354" rx="16" fill="white" stroke="#88adae" stroke-width="2"/>
+    <text x="24" y="38" class="eyebrow">AFTER</text>
+    <text x="24" y="73" class="heading">Four BgpConsole peers</text>
+    <use href="#topology"/>
+    <g transform="translate(20 100)"><use href="#software"/><text x="36" y="34" class="endpoint">Peer A</text></g>
+    <g transform="translate(20 236)"><use href="#software"/><text x="36" y="34" class="endpoint">Peer B</text></g>
+    <g transform="translate(455 100)"><use href="#software"/><text x="36" y="34" class="endpoint">Peer C</text></g>
+    <g transform="translate(455 236)"><use href="#software"/><text x="36" y="34" class="endpoint">Peer D</text></g>
+    <text x="24" y="330" class="note">One process or several. No router images required.</text>
+  </g>
+</svg>
+</html>

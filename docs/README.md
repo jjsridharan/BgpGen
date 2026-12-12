@@ -1,5 +1,9 @@
 # BgpConsole guide
 
+[Architecture overview and animated session walkthrough](architecture/README.md)
+
+[Benchmark results: up to 51.2 million announcements](benchmarks.md)
+
 1. [Your first BGP session](01-first-session.md) — Connect two loopback peers and verify a withdrawal.
 2. [Configure peers](02-peer-configuration.md) — Understand each setting in `peers.json`.
 3. [Announce routes and verify receipt](03-routes-and-receipts.md) — Write a route CSV and read the receiver's dump.

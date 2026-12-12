@@ -1,11 +1,54 @@
 # 05. Negotiate optional features
 
+## Set capabilities in `peers.json`
+
+`peers.json` is an array, even for one peer. Put `capabilities` **inside the
+peer object** whose BGP OPEN should advertise them. For example, this is a
+complete sender configuration for the [loopback walkthrough](01-first-session.md):
+
+```json
+[
+  {
+    "name": "router-a",
+    "routes": "routes.csv",
+    "localAddress": "127.0.0.1",
+    "listenPort": 1179,
+    "peerAddress": "127.0.0.1",
+    "peerPort": 42179,
+    "localAs": 64512,
+    "peerAs": 64513,
+    "routerId": "192.0.2.1",
+    "capabilities": ["ipv6-unicast", "ipv4-unicast", "extended-next-hop"]
+  }
+]
+```
+
+`ipv6-unicast` enables negotiation of IPv6 routes. The other two values
+together enable negotiation of **IPv4 routes with an IPv6 next hop**. For
+bidirectional exchange, add the same `capabilities` array to the
+[receiver's peer object](examples/receiver/peers.json); keep its own AS
+numbers, ports and router ID. Restart both processes so they read the changed
+files and exchange new OPEN messages.
+
+The TCP connection in this example still uses IPv4 loopback. To exercise both
+route encodings, use these rows in `routes.csv` beside the sender's `peers.json`:
+
+```csv
+prefix,next_hop,as_path,origin
+2001:db8:1::/48,2001:db8::1,64512,igp
+198.51.100.0/24,2001:db8::1,64512,igp
+```
+
+For classic IPv4 routes with IPv4 next hops, omit `capabilities` or use `[]`.
+Configure ADD-PATH separately with `addPath`, not as a string in this array.
+
 ## IPv6 unicast
 
 Set `"capabilities": ["ipv6-unicast"]` on **both** peers. Add an IPv6 row
 to the same route CSV, for example `2001:db8:1::/48,2001:db8::1,64512,igp`.
 Native IPv6 routes need an IPv6 next hop. The sender batches matching IPv6
-prefixes into MP_REACH_NLRI rather than the classic IPv4 sections. If either
+prefixes into `MP_REACH_NLRI` ([RFC 4760, §3](https://www.rfc-editor.org/rfc/rfc4760.html#section-3))
+rather than the classic IPv4 sections. If either
 OPEN omits the IPv6 family, the sender skips IPv6 batches with a warning and
 continues sending IPv4. Negotiation starts afresh on reconnect.
 
@@ -15,6 +58,9 @@ withdrawals using `BgpIpv6Unicast.Encode(prefixes)`; CSV remains announcements
 only.
 
 ## IPv4 prefixes with IPv6 next hops
+
+[RFC 8950](https://www.rfc-editor.org/rfc/rfc8950.html) defines how to advertise
+IPv4 prefixes with an IPv6 next hop using `MP_REACH_NLRI`.
 
 For bidirectional exchange, set `"capabilities": ["ipv4-unicast", "extended-next-hop"]`
 on both peers. A row such as `198.51.100.0/24,2001:db8::1,64512,igp` now sends

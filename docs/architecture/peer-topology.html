@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>BgpConsole: one process, independent peers</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #fff; font-family: Arial, sans-serif }
+  svg { display: block; width: min(100%, 1280px); height: auto; margin: auto }
+  text { fill: #18374a }
+  .eyebrow { font-size: 15px; font-weight: bold; letter-spacing: 1.8px; fill: #316a73 }
+  .title { font-size: 35px; font-weight: bold }
+  .heading { font-size: 24px; font-weight: bold }
+  .small { font-size: 18px; fill: #425f70 }
+  .wire { fill: none; stroke: #276789; stroke-width: 3; marker-end: url(#arrow) }
+  .both { marker-start: url(#arrow) }
+  .card { fill: white; stroke: #acc3ca; stroke-width: 1.5 }
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 590" role="img" aria-labelledby="title description">
+  <title id="title">One process, independent BGP peers</title>
+  <desc id="description">Peer definitions and route files feed a single process. Two example peer sessions read the same snapshot but connect independently to one controller. Each can record received routes in its own CSV.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="3.5" markerHeight="3.5" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#276789"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="590" fill="#fbfcfd"/>
+  <text x="40" y="46" class="eyebrow">BGPCONSOLE  /  ARCHITECTURE</text>
+  <text x="40" y="96" class="title">One process, independent BGP peers</text>
+  <rect x="295" y="140" width="598" height="356" rx="18" fill="#edf6f5" stroke="#88adae" stroke-width="2"/>
+  <text x="40" y="179" class="eyebrow">LOCAL FILES</text>
+  <text x="322" y="179" class="eyebrow">BGPCONSOLE PROCESS</text>
+  <text x="1015" y="179" class="eyebrow">SYSTEM UNDER TEST</text>
+
+  <rect x="40" y="205" width="201" height="72" rx="10" class="card"/>
+  <text x="57" y="235" class="heading">peers.json</text>
+  <text x="57" y="260" class="small">Peer definitions</text>
+  <path class="wire" d="M241 241 H317"/>
+  <text x="326" y="248" class="small">Configure sessions</text>
+  <rect x="40" y="337" width="201" height="74" rx="10" class="card"/>
+  <text x="57" y="367" class="heading">Route CSV</text>
+  <text x="57" y="393" class="small">Prefixes, attributes</text>
+  <path class="wire" d="M241 374 H316"/>
+
+  <rect x="322" y="324" width="207" height="98" rx="10" class="card"/>
+  <text x="339" y="360" class="heading">Route snapshot</text>
+  <text x="339" y="392" class="small">Parse each file once</text>
+  <path d="M529 374 H561 V246" fill="none" stroke="#276789" stroke-width="3"/>
+  <path class="wire" d="M561 246 H591"/>
+  <path class="wire" d="M561 374 H591"/>
+  <circle cx="561" cy="374" r="4" fill="#276789"/>
+
+  <g transform="translate(595 200)">
+    <rect width="268" height="100" rx="10" class="card"/>
+    <text x="18" y="32" class="heading">Peer A</text>
+    <text x="18" y="59" class="small">Own session and replay</text>
+    <text x="18" y="84" class="small">Receive dump: A.csv¹</text>
+  </g>
+  <g transform="translate(595 328)">
+    <rect width="268" height="100" rx="10" class="card"/>
+    <text x="18" y="32" class="heading">Peer B</text>
+    <text x="18" y="59" class="small">Own session and replay</text>
+    <text x="18" y="84" class="small">Receive dump: B.csv¹</text>
+  </g>
+  <text x="322" y="468" class="small">One VM or container  ·  Two peers shown</text>
+
+  <rect x="1015" y="205" width="224" height="223" rx="14" fill="#193c51"/>
+  <text x="1035" y="289" style="fill:white" class="heading">BGP controller</text>
+  <text x="1035" y="328" style="fill:#d7e9ef" class="small">Applies routing policy</text>
+  <text x="1035" y="357" style="fill:#d7e9ef" class="small">Advertises results</text>
+  <path class="wire both" d="M869 246 H1009"/>
+  <path class="wire both" d="M869 374 H1009"/>
+  <text x="912" y="233" class="small">BGP A</text>
+  <text x="912" y="361" class="small">BGP B</text>
+  <text x="40" y="550" class="small">¹ Optional per-peer output records what the controller sends back.</text>
+</svg>
+</html>
