@@ -2,7 +2,7 @@
 
 *Building a repeatable test harness for AI-assisted network controller development.*
 
-AI coding agents can implement features, refactor code and fix bugs in a matter of minutes. But how do we give these agents a reliable way to validate their changes against realistic network behaviour?
+An AI coding agent can modify the route aggregation logic of a BGP controller in minutes. But how do we give it a reliable way to validate those changes against hundreds of peers and millions of routes?
 
 Consider our [Route Aggregation as a Service (RaaS) patent, US12689586B2](https://patents.google.com/patent/US12689586B2/en). The service compares routes from multiple routers and returns smaller routing tables by aggregating common prefixes. Suppose an AI agent modifies the aggregation logic. When a peer withdraws a route, does the controller still advertise the right summary?
 
@@ -10,13 +10,13 @@ To answer that question, we need a repeatable test harness that an AI agent can 
 
 But how do we test the controller against 32 BGP peers without provisioning 32 routers? What happens when we need to scale that to 256 peers and tens of millions of routes?
 
-Physical routers require hardware, connectivity and configuration. Virtual routers still require provisioning and dedicated compute resources. For testing the controller itself, we need something considerably simpler: independent BGP peers that can announce known routes, withdraw them and record what comes back.
+Physical routers require hardware, connectivity and configuration. Virtual routers still require provisioning, CPU and memory. For testing the controller itself, we need something considerably simpler: independent BGP peers that can announce known routes, withdraw them and record what comes back.
 
 In this article, we'll build such a test harness using [BgpGen](https://github.com/jjsridharan/BgpGen) and Linux networking primitives.
 
 ## Lab setup
 
-We use two VMs in one Azure virtual network: a Linux VM running [BgpGen](https://github.com/jjsridharan/BgpGen) and a dedicated controller VM. This keeps route generation off the controller's CPU and memory. The controller reaches the peer subnet through the generator, and test routes stay inside the lab.
+We start with two VMs in one Azure virtual network: a Linux VM running [BgpGen](https://github.com/jjsridharan/BgpGen) and a dedicated controller VM. This keeps route generation off the controller's CPU and memory. The controller reaches the peer subnet through the generator, and test routes stay inside the lab.
 
 This is one way to build the harness. We could use local VMs, Docker containers, or Kubernetes pods instead. What matters for this test is that each peer keeps a distinct address the controller can reach.
 
@@ -91,14 +91,16 @@ All three layouts present 32 neighbors to the controller and share the same VM a
 
 We can turn the withdrawal question from the introduction into a small regression test. Assume an **illustrative policy**: when two adjacent `/25`s with compatible attributes cover a `/24`, we advertise only the summary to eligible peer C. If only one `/25` is present, we advertise that prefix instead. This is a test fixture, not a specification of the RaaS policy, which may impose additional constraints.
 
-| Action | Expected change at peer C | Prefixes left at C for this range |
+| Action | Expected change at peer C | Expected routing state at C |
 |---|---|---|
 | A announces `10.0.0.0/25` | Announce A's `/25` | `10.0.0.0/25` |
 | B announces `10.0.0.128/25` | Advertise the summary and withdraw A's `/25` | `10.0.0.0/24` |
 | B withdraws `10.0.0.128/25` | Withdraw the summary and advertise A's `/25` | `10.0.0.0/25` |
 | B re-announces `10.0.0.128/25` | Restore the summary and withdraw A's `/25` | `10.0.0.0/24` |
 
-We start with neither prefix present. After each action, the harness applies C's recorded announcements and withdrawals to a set of prefixes. It checks that set against the last column before advancing, with a timeout if the expected state never arrives. This tests the outcome without requiring a particular UPDATE order. An AI coding agent can rerun the same scenario after changing the aggregation logic.
+**Every expected state in the table has exactly one prefix.** If the controller keeps advertising the stale `/24` after B withdraws, a count of one still passes. We need to check *which prefix* C sees, not just how many.
+
+We start with neither prefix present and apply C's recorded announcements and withdrawals to a set. After each action, we require the set for this range to match the expected state continuously for a configurable observation window. If it changes, the window restarts. If the state does not settle before the step's deadline, the test fails. This checks the outcome without prescribing an UPDATE order, and an agent can repeat it after changing the aggregation logic.
 
 ## What does a passing test tell us?
 
@@ -114,7 +116,7 @@ We start with a small route set, increase the number of peers, then hold the pee
 
 ## What we measured
 
-These delivery experiments used one of our internal BGP controllers as the receiver and one BgpGen process per generator VM. The 32-peer run used one namespace. We did not benchmark the illustrative namespace layouts against each other or run the aggregation regression above as part of these timings.
+These delivery experiments used a BGP controller as the receiver and one BgpGen process per generator VM. The 32-peer run used one namespace. We did not benchmark the illustrative namespace layouts against each other or run the aggregation regression above as part of these timings.
 
 | Metric | 32-peer run | 256-peer run |
 |---|---:|---:|
@@ -128,7 +130,9 @@ These delivery experiments used one of our internal BGP controllers as the recei
 
 We timed each run from the first generator launch until the receiver NIC saw the planned count for every peer and address family. That includes route parsing and TCP setup. The average rate is the total announcements divided by that elapsed time, not the peak sending rate.
 
-For comparison, the same six-generator workload of **51.2 million announcements took 21.34 seconds with a passive BgpGen receiver**, versus **89.905 seconds with the internal controller**. Both measurements stop at the receiver's NIC. Neither measures controller convergence or policy execution time, so we cannot attribute the difference to controller processing. The [full benchmark on GitHub](https://github.com/jjsridharan/BgpGen/blob/main/docs/benchmarks.md) includes VM sizes, peer placement, and intermediate workloads.
+For comparison, the same six-generator workload of **51.2 million announcements took 21.34 seconds with a passive BgpGen receiver**, versus **89.905 seconds with the BGP controller**. Both measurements stop at the receiver's NIC. Neither measures controller convergence or policy execution time, so we cannot attribute the difference to controller processing.
+
+In a separate experiment, each of 128 BGP peers replayed the same 809,136 distinct IPv4 and IPv6 prefixes from a filtered RIPE RIS MRT snapshot. Four generator VMs delivered **103.6 million announcements to one passive BgpGen receiver in under 16 seconds in both runs**. The [full benchmark on GitHub](https://github.com/jjsridharan/BgpGen/blob/main/docs/benchmarks.md) includes the workload configuration, filtering methodology and individual timings.
 
 ## Where this approach stops
 
@@ -138,7 +142,7 @@ For a controller test, the useful abstraction is smaller: **give each neighbor a
 
 ## Invest in the harness, not just the code
 
-As AI coding agents take on more complex changes to production codebases, one of the highest-leverage investments we can make as engineering teams is in reliable, repeatable validation infrastructure.
+As AI coding agents take on increasingly complex changes to production codebases, we believe one of the highest-leverage investments engineering teams can make is in reliable, repeatable validation infrastructure.
 
 For network controllers, that means giving developers and AI agents a way to reproduce network behaviour, exercise failure scenarios and check correctness independently of the code that changed. We define what a receiving peer should see, replay the same withdrawal after each change and let the observed advertisements tell us whether the controller still behaves as intended.
 
