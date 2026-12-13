@@ -24,14 +24,19 @@ and routes to measure how long the controller takes to converge.
 
 ## Why a BGP speaker instead of a router?
 
-For this test, the controller needs a peer that speaks BGP, not a router that
-forwards traffic. BgpGen plays that peer. It does not maintain a routing information base
-(RIB), select the best path, or forward packets. The routing decisions belong
-to the controller under test.
+**Use BgpGen when the controller is the system under test.** To check whether
+it advertises the right summary after a withdrawal, you need peers that send
+known routes and record the controller's response. Hosting several peers in one
+process saves the time spent provisioning and configuring individual router
+images and can reduce lab compute costs. No forwarding topology is needed.
+For larger tests, spread the peers across VMs or containers. BgpGen speaks BGP; it
+doesn't maintain a routing information base (RIB), select paths, or forward packets.
 
-Skipping that work reduces CPU and memory overhead. Run all peers in one
-BgpGen process on a Linux VM, or split them across processes, VMs, or
-containers. The controller sees the same BGP sessions either way.
+**Use vendor images or physical routers for end-to-end testing.** If the
+question is whether the controller interoperates with a particular network OS,
+use that implementation: Arista vEOS or a Cisco or Juniper router image, for
+example. If the question is whether traffic follows the intended path, test
+the forwarding topology. BgpGen complements those tests; it doesn't replace them.
 
 ## Architecture
 
