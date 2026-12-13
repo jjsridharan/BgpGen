@@ -45,3 +45,9 @@ python docs/architecture/export_gif.py media/videos/scenes/720p15/RouteLifecycle
 
 The GIF export uses a shared palette to keep the guide lightweight. Readers do
 not need Manim.
+
+For the article animations, render `FirstConnection`, `TwoPeers`, and
+`NamespaceLayouts` using `-qk --fps 15` (3840 × 2160). Export their MP4s from
+`2160p15` to [first-connection.gif](../articles/first-connection.gif),
+[two-peers.gif](../articles/two-peers.gif), and
+[namespace-layouts.gif](../articles/namespace-layouts.gif), respectively.

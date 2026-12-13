@@ -13,6 +13,9 @@ def export(source, destination):
             for step in range(20):
                 colors.extend(round(a + (b - a) * step / 19)
                               for a, b in zip(ImageColor.getrgb(base), ImageColor.getrgb(ink)))
+    for step in range(16):
+        colors.extend(round(a + (b - a) * step / 15)
+                      for a, b in zip(ImageColor.getrgb("#fbfcfd"), ImageColor.getrgb("#B45309")))
     palette = Image.new("P", (1, 1))
     palette.putpalette(colors)
     with av.open(source) as video:
