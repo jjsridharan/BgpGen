@@ -136,6 +136,12 @@ If the question is how a specific network OS interoperates with the controller, 
 
 For a controller test, the useful abstraction is smaller: **give each neighbor a distinct identity, share the infrastructure that doesn't need to differ, and measure at the boundary that answers the question.** In this lab, that meant 32 independent BGP sessions, not 32 routers.
 
-For AI-assisted development, a repeatable test harness provides a feedback loop. An agent can modify the controller, run a predefined workload, compare the observed advertisements against expected results and iterate on the implementation. BgpGen provides the BGP infrastructure for that feedback loop.
+## Invest in the harness, not just the code
+
+As AI coding agents take on more complex changes to production codebases, one of the highest-leverage investments we can make as engineering teams is in reliable, repeatable validation infrastructure.
+
+For network controllers, that means giving developers and AI agents a way to reproduce network behaviour, exercise failure scenarios and check correctness independently of the code that changed. We define what a receiving peer should see, replay the same withdrawal after each change and let the observed advertisements tell us whether the controller still behaves as intended.
+
+BgpGen is one step in that direction.
 
 [BgpGen on GitHub](https://github.com/jjsridharan/BgpGen) · [Peer configuration guide](https://github.com/jjsridharan/BgpGen/blob/main/docs/02-peer-configuration.md)
