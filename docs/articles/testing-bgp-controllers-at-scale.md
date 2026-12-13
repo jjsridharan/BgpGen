@@ -1,10 +1,18 @@
-# Testing BGP Controllers at Scale
+# Testing BGP Controllers at Scale: From One TCP Connection to 51.2 Million Route Announcements
 
-When we use AI agents to change a BGP controller, we need a test harness that makes each change easy to check. How can we test the controller against 32 BGP peers without provisioning 32 routers?
+*Building a repeatable test harness for AI-assisted network controller development.*
 
-One example comes from our [Route Aggregation as a Service (RaaS) patent, US12689586B2](https://patents.google.com/patent/US12689586B2/en). The service compares routes from multiple routers and returns smaller routing tables by aggregating common prefixes. That gives us a concrete test: when a peer withdraws a route, does the controller still advertise the right summary?
+AI coding agents can implement features, refactor code and fix bugs in a matter of minutes. But how do we give these agents a reliable way to validate their changes against realistic network behaviour?
 
-With a physical router per peer, we need hardware to connect and configure. With virtual routers, we still need to provision each instance and allocate CPU and memory. That setup is worth it when we need to test a particular router implementation. Here, we want to test the controller: we need peers that announce known routes, withdraw them, and record what comes back.
+Consider our [Route Aggregation as a Service (RaaS) patent, US12689586B2](https://patents.google.com/patent/US12689586B2/en). The service compares routes from multiple routers and returns smaller routing tables by aggregating common prefixes. Suppose an AI agent modifies the aggregation logic. When a peer withdraws a route, does the controller still advertise the right summary?
+
+To answer that question, we need a repeatable test harness that an AI agent can invoke, observe and use to validate its changes.
+
+But how do we test the controller against 32 BGP peers without provisioning 32 routers? What happens when we need to scale that to 256 peers and tens of millions of routes?
+
+Physical routers require hardware, connectivity and configuration. Virtual routers still require provisioning and dedicated compute resources. For testing the controller itself, we need something considerably simpler: independent BGP peers that can announce known routes, withdraw them and record what comes back.
+
+In this article, we'll build such a test harness using [BgpGen](https://github.com/jjsridharan/BgpGen) and Linux networking primitives.
 
 ## Lab setup
 
@@ -71,7 +79,26 @@ The controller sees a **transport address** on each TCP connection and a **route
 
 ![Peers 1 to 16 share one process and veth pair in ns-a. Adding ns-b with peers 17 to 32 attaches a second host veth to the same br-peers bridge. The controller now sees 32 neighbors.](namespace-layouts.gif)
 
-The difference shows up when we restart one process. With one process per peer, we interrupt one session. With 16 peers per process, we interrupt a group of 16. Both layouts share the same VM and uplink. We choose the process boundary based on the failure we want to test.
+| Configuration on one generator VM | Namespaces | BgpGen processes | Sessions interrupted by one process restart |
+|---|---:|---:|---:|
+| One process per peer | 32 | 32 | 1 |
+| 16 peers per process | 2 | 2 | 16 |
+| All peers in one process | 1 | 1 | 32 |
+
+All three layouts present 32 neighbors to the controller and share the same VM and uplink. We choose the process boundary based on the failure we want to test.
+
+## Putting the harness to work
+
+We can turn the withdrawal question from the introduction into a small regression test. Assume an **illustrative policy**: when two adjacent `/25`s with compatible attributes cover a `/24`, we advertise only the summary to eligible peer C. If only one `/25` is present, we advertise that prefix instead. This is a test fixture, not a specification of the RaaS policy, which may impose additional constraints.
+
+| Action | Expected change at peer C | Prefixes left at C for this range |
+|---|---|---|
+| A announces `10.0.0.0/25` | Announce A's `/25` | `10.0.0.0/25` |
+| B announces `10.0.0.128/25` | Advertise the summary and withdraw A's `/25` | `10.0.0.0/24` |
+| B withdraws `10.0.0.128/25` | Withdraw the summary and advertise A's `/25` | `10.0.0.0/25` |
+| B re-announces `10.0.0.128/25` | Restore the summary and withdraw A's `/25` | `10.0.0.0/24` |
+
+We start with neither prefix present. After each action, the harness applies C's recorded announcements and withdrawals to a set of prefixes. It checks that set against the last column before advancing, with a timeout if the expected state never arrives. This tests the outcome without requiring a particular UPDATE order. An AI coding agent can rerun the same scenario after changing the aggregation logic.
 
 ## What does a passing test tell us?
 
@@ -87,16 +114,28 @@ We start with a small route set, increase the number of peers, then hold the pee
 
 ## What we measured
 
-At **32 peers**, we used a third layout: one namespace and one BgpGen process on one generator VM. Each peer announced 10,000 IPv4 and 10,000 IPv6 routes. The controller NIC saw all **640,000 announcements in 1.982 seconds**. We did not benchmark the two illustrative namespace layouts against each other.
+These delivery experiments used one of our internal BGP controllers as the receiver and one BgpGen process per generator VM. The 32-peer run used one namespace. We did not benchmark the illustrative namespace layouts against each other or run the aggregation regression above as part of these timings.
 
-At **256 peers**, we kept one BgpGen process per generator VM and spread the sessions across six VMs. Each peer announced 100,000 IPv4 and 100,000 IPv6 routes to the same controller. The controller NIC saw all **51.2 million announcements in 89.905 seconds**.
+| Metric | 32-peer run | 256-peer run |
+|---|---:|---:|
+| Generator VMs | 1 | 6 |
+| BGP peers | 32 | 256 |
+| IPv4 routes per peer | 10,000 | 100,000 |
+| IPv6 routes per peer | 10,000 | 100,000 |
+| Total announcements | 640,000 | 51.2 million |
+| Delivery time | 1.982 s | 89.905 s |
+| Average announcements per second, including startup | ~323K | ~569K |
 
-Both timings start at the first generator process launch and end when the controller NIC sees the planned count for every peer and address family. They include route parsing and TCP setup, not controller convergence. The [full benchmark on GitHub](https://github.com/jjsridharan/BgpGen/blob/main/docs/benchmarks.md) includes VM sizes, peer placement, and results for the intermediate workloads.
+We timed each run from the first generator launch until the receiver NIC saw the planned count for every peer and address family. That includes route parsing and TCP setup. The average rate is the total announcements divided by that elapsed time, not the peak sending rate.
+
+For comparison, the same six-generator workload of **51.2 million announcements took 21.34 seconds with a passive BgpGen receiver**, versus **89.905 seconds with the internal controller**. Both measurements stop at the receiver's NIC. Neither measures controller convergence or policy execution time, so we cannot attribute the difference to controller processing. The [full benchmark on GitHub](https://github.com/jjsridharan/BgpGen/blob/main/docs/benchmarks.md) includes VM sizes, peer placement, and intermediate workloads.
 
 ## Where this approach stops
 
 If the question is how a specific network OS interoperates with the controller, use that vendor's implementation. If the question is whether traffic follows the programmed path, build the forwarding topology and send traffic through it. Neither answer comes from emulating more peers.
 
 For a controller test, the useful abstraction is smaller: **give each neighbor a distinct identity, share the infrastructure that doesn't need to differ, and measure at the boundary that answers the question.** In this lab, that meant 32 independent BGP sessions, not 32 routers.
+
+For AI-assisted development, a repeatable test harness provides a feedback loop. An agent can modify the controller, run a predefined workload, compare the observed advertisements against expected results and iterate on the implementation. BgpGen provides the BGP infrastructure for that feedback loop.
 
 [BgpGen on GitHub](https://github.com/jjsridharan/BgpGen) · [Peer configuration guide](https://github.com/jjsridharan/BgpGen/blob/main/docs/02-peer-configuration.md)
