@@ -2,6 +2,8 @@
 
 ## Setup
 
+These benchmarks compare specific workloads and configurations. ExaBGP was configured using static routes, while BgpGen used CSV-based route inputs. Results represent cold-start delivery performance and should not be interpreted as a general comparison of protocol implementations, steady-state throughput or supported capabilities.
+
 On December 12, 2026, we ran 11 cold launches against one of our internal BGP
 controllers, using the same build throughout. Each emulated peer established its own BGP session over IPv6
 TCP and announced an equal number of IPv4 `/32` and IPv6 `/128` routes.
@@ -71,9 +73,33 @@ After delivery, all 256 original sessions remained established for **15 minutes
 and 3 seconds** in each passive-receiver run. The soak is not part of the
 delivery times above.
 
-## Why ExaBGP stops at 96 peers
+## Why the host-route comparison stops at 96 peers
 
 We limited the head-to-head comparison to the four single-VM workloads to bound
 test time. The largest of those took ExaBGP 579.420 seconds, including startup.
 The larger stages measured BgpGen scale only. We did not test or estimate
 ExaBGP's time or capacity for those workloads.
+
+## Internet-derived routes: cold-start delivery to a passive BgpGen receiver
+
+For this separate experiment, we used the [RIPE RIS RRC23 snapshot from December 12, 2026 at 00:00 UTC](https://data.ris.ripe.net/rrc23/2026.12/bview.20261212.0000.gz). We selected the IPv4 and IPv6 peer views from AS 18106 and retained **658,156 IPv4 and 150,980 IPv6 prefixes**. We excluded routes with unsupported attributes or AS paths (including four-octet ASNs), replaced next hops with lab addresses, and used an iBGP local preference of 100 where none was present. This is a filtered replay, not the full Internet table.
+
+### One peer: BgpGen vs. ExaBGP
+
+Each tool ran as one sender process on the same Linux generator VM, announcing the same **809,136 prefixes** to one passive BgpGen receiver on a separate Windows VM. We staged equivalent CSV and ExaBGP static-route inputs before launch. The clock included parsing and TCP setup and stopped when the last expected announcement arrived at the receiver NIC.
+
+| Sender | Cold-start delivery times, in run order | Summary |
+|---|---|---|
+| BgpGen | 4.8380 s, 3.1652 s, 3.1606 s | Median **3.1652 s** (3 runs) |
+| ExaBGP 5.0.15 | 274.6335 s, 273.5305 s | Mean **274.0820 s** (2 runs) |
+
+ExaBGP took **261.59 s** and **260.44 s** to issue its first TCP SYN. From that SYN to the last announcement, the two runs took **13.04 s** and **13.09 s**. Most of the elapsed time preceded the connection attempt; these cold-start numbers are not a comparison of wire throughput. We stopped ExaBGP after the two single-peer trials for this workload.
+
+### BgpGen: replaying the same view across peers
+
+| Peers | Placement | Announcements per run | Cold-start delivery times, in run order |
+|---:|---|---:|---|
+| 16 | 1 generator VM, 1 process | 12,946,176 | 3.4402 s, 3.6953 s, 3.5788 s (median **3.5788 s**) |
+| 128 | 4 generator VMs, 1 process and 32 peers per VM | 103,569,408 | **15.8836 s**, **15.7572 s** |
+
+The receiver remained one passive BgpGen process. Each sender process loaded the shared route file once and replayed it on each session. The 128-peer result therefore counts **103.6 million announcements, not 103.6 million distinct destinations**. The counters checked the planned IPv4 and IPv6 totals for each peer; these timings do not measure controller convergence or policy correctness.

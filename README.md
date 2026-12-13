@@ -77,40 +77,29 @@ handles a delayed End-of-RIB marker. See [protocol options and examples](docs/05
 
 ## Benchmarks: BgpGen vs. ExaBGP
 
-**Setup.** Each peer announced equal numbers of IPv4 and IPv6 routes to one
-BGP controller. We ran the generators separately, one process per generator VM.
-Elapsed time starts at the first generator launch and ends when the controller
-NIC sees the planned announcement count from every peer. It includes startup
-and route parsing, not controller convergence.
+**103.6 million BGP announcements across 128 peers in under 16 seconds, in both runs.**
+We converted a [RIPE RIS Internet routing-table snapshot (MRT)](https://data.ris.ripe.net/rrc23/2026.12/bview.20261212.0000.gz)
+to CSV, filtering out routes with unsupported attributes or AS paths and replacing
+next hops with lab addresses. Each peer replayed the same **809,136 distinct
+prefixes**: 658,156 IPv4 and 150,980 IPv6.
 
-| Azure VM role | SKU | vCPUs per VM | Memory per VM | VMs per run |
-|---|---|---:|---:|---:|
-| Generator (Linux) | `Standard_E16s_v6` | 16 | 128 GiB | 1–6 |
-| BGP controller (Windows) | `Standard_D96s_v6` | 96 | 384 GiB | 1 |
+| Sender | Peers | Generator VMs | Announcements per run | Cold-start delivery times |
+|---|---:|---:|---:|---|
+| BgpGen | 1 | 1 | 809,136 | 4.838 s, 3.165 s, 3.161 s |
+| ExaBGP 5.0.15 | 1 | 1 | 809,136 | 274.634 s, 273.531 s |
+| BgpGen | 16 | 1 | 12,946,176 | 3.440 s, 3.695 s, 3.579 s |
+| **BgpGen** | **128** | **4** | **103,569,408** | **15.884 s, 15.757 s** |
 
-### Single VM · head-to-head
+We ran one sender process per Linux VM and one passive BgpGen receiver on a
+separate Windows VM. Each time runs from the first sender launch to the last
+expected announcement at the receiver NIC, including parsing and TCP setup.
+ExaBGP was tested only at one peer for this workload; about 261 seconds elapsed
+before its first TCP SYN in each run.
 
-20,000 routes per peer. Same generator VM for both tools; one run per cell.
+These timings compare cold starts with BgpGen's CSV input and ExaBGP's static
+routes. They do not compare steady-state throughput or protocol capabilities.
 
-| Peers | Announcements | BgpGen | ExaBGP 5.0.15 |
-|---:|---:|---:|---:|
-| 16 | 320K | 1.255 s | 95.742 s |
-| 32 | 640K | 1.982 s | 191.360 s |
-| 64 | 1.28M | 5.410 s | 394.087 s |
-| 96 | 1.92M | 7.185 s | 579.420 s |
-
-### Multiple VMs · BgpGen scale-out
-
-| Generator VMs | Peers | Routes per peer | Announcements | Elapsed |
-|---:|---:|---:|---:|---:|
-| 2 | 96 | 100K | 9.6M | 21.447 s |
-| 3 | 128 | 100K | 12.8M | 26.718 s |
-| 6 | 256 | 200K | **51.2M** | **89.905 s** |
-
-**Why stop the ExaBGP comparison at 96 peers?** To keep the benchmark within
-its time budget. Its 1.92-million-announcement run took 9 minutes 39 seconds.
-The larger workloads were not tested with ExaBGP; this is not a capacity limit.
-[Measurement details and peer placement](docs/benchmarks.md).
+[Full benchmark report: snapshot filtering, VM specifications, and results](docs/benchmarks.md).
 
 ---
 
