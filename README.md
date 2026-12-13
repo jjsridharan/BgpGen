@@ -114,4 +114,4 @@ The larger workloads were not tested with ExaBGP; this is not a capacity limit.
 
 ---
 
-[User guide](docs/README.md) · [Examples](docs/examples/) · [Tests](tests/BgpGen.Tests/)
+[User guide](docs/README.md) · [Examples](docs/examples/) · [Tests](tests/BgpGen.Tests/) · [Product roadmap](ROADMAP.md)
