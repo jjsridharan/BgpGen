@@ -121,6 +121,9 @@ handles a delayed End-of-RIB marker. See [protocol options and examples](docs/05
 
 ## Benchmarks: BgpGen vs. ExaBGP
 
+To compare BgpGen builds on your own machine, run the
+[single- and multi-peer loopback benchmarks](benchmarks/BgpGen.Benchmarks/README.md).
+
 **103.6 million BGP announcements across 128 peers in under 16 seconds, in both runs.**
 We converted a [RIPE RIS Internet routing-table snapshot (MRT)](https://data.ris.ripe.net/rrc23/2026.12/bview.20261212.0000.gz)
 to CSV, filtering out routes with unsupported attributes or AS paths and replacing
