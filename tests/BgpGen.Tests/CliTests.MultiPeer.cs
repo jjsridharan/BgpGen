@@ -10,8 +10,11 @@ public sealed partial class CliTests
     /// Three peers share one listener and two files. After deleting the files, only B reconnects
     /// and replays; A and C still accept commands on their original sessions.
     /// </summary>
-    [Fact]
-    public async Task SharesRouteSnapshotsButNotPeerSessions()
+    /// <param name="notify">End the session with a BGP Cease instead of a TCP half-close.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SharesRouteSnapshotsButNotPeerSessions(bool notify)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = limit.Token;
@@ -53,8 +56,25 @@ public sealed partial class CliTests
                 var b = await Connect(2);
                 var c = await Connect(3);
                 var oldStream = b.client.GetStream();
-                b.client.Client.Shutdown(SocketShutdown.Send);
+                if (notify)
+                {
+                    await Withdraw(b.session, "written");
+                    Assert.Equal(new BgpMessageHeader(27, 2), await BgpMessageReader.ReadAsync(oldStream, buffer, token));
+                    buffer[19] = 6;
+                    buffer[20] = 2;
+                    await BgpMessageWriter.WriteAsync(oldStream, 3, buffer, 2, token);
+                }
+                else
+                {
+                    b.client.Client.Shutdown(SocketShutdown.Send);
+                }
                 Assert.Null(await BgpMessageReader.ReadAsync(oldStream, buffer, token));
+                if (notify)
+                {
+                    await Withdraw(b.session, "stale_session");
+                    await Withdraw(a.session, "written");
+                    Assert.Equal(new BgpMessageHeader(27, 2), await BgpMessageReader.ReadAsync(a.client.GetStream(), buffer, token));
+                }
                 var replacement = await Connect(2);
                 Assert.NotEqual(b.session, replacement.session);
                 await Withdraw(b.session, "stale_session");

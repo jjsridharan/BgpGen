@@ -157,6 +157,7 @@ public sealed class BgpPeerSessionManager
         }
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bool inboundOccupied = false;
         clock ??= TimeProvider.System;
         try
         {
@@ -188,7 +189,7 @@ public sealed class BgpPeerSessionManager
                 while (true)
                 {
                     var socket = await acceptSocket(lifetime.Token);
-                    if (!inbound.IsCompleted || !((IPEndPoint)socket.RemoteEndPoint!).Address.Equals(peerEndpoint.Address))
+                    if (Volatile.Read(ref inboundOccupied) || !((IPEndPoint)socket.RemoteEndPoint!).Address.Equals(peerEndpoint.Address))
                     {
                         socket.Dispose();
                         continue;
@@ -196,7 +197,9 @@ public sealed class BgpPeerSessionManager
 
                     try
                     {
+                        // A peer can observe TCP close before the previous task finishes disposing its resources.
                         await inbound;
+                        lifetime.Token.ThrowIfCancellationRequested();
                     }
                     catch
                     {
@@ -266,6 +269,12 @@ public sealed class BgpPeerSessionManager
             var candidate = new Candidate(outbound, lost, progress);
             try
             {
+                // The accept loop starts only one inbound candidate, which claims the slot before its first await.
+                if (!outbound)
+                {
+                    Volatile.Write(ref inboundOccupied, true);
+                }
+
                 using var openDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(4), clock);
                 using var opening = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, openDeadline.Token);
                 var peer = await BgpHandshake.ExchangeOpenAsync(stream, localOpen, peerAs, opening.Token, () =>
@@ -332,6 +341,11 @@ public sealed class BgpPeerSessionManager
                     if (ReferenceEquals(selected, candidate))
                     {
                         selected = null;
+                    }
+
+                    if (!outbound)
+                    {
+                        Volatile.Write(ref inboundOccupied, false);
                     }
 
                     progress.State = lifetime.IsCancellationRequested ? BgpSessionState.Idle : BgpSessionState.Active;
