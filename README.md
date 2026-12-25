@@ -6,6 +6,24 @@ It runs on both Linux and Windows with .NET 10.
 
 **[Run your first BGP session](docs/01-first-session.md)** — connect two peers on loopback, announce a route, and verify a withdrawal. No router or admin privileges needed.
 
+## Download and run
+
+Choose a package from [GitHub Releases](https://github.com/jjsridharan/BgpGen/releases).
+Until the first release is published, use the source instructions below.
+Verify the archive against `SHA256SUMS`, extract it into a new directory,
+then run the corresponding command from that directory.
+
+| Package suffix | Requirement | First command |
+|---|---|---|
+| `win-x64.zip` | Windows x64, runtime included | `.\BgpGen.exe --help examples` |
+| `linux-x64.tar.gz` | Linux x64 (glibc), runtime included | `./BgpGen --help examples` |
+| `portable.zip` | .NET 10 runtime | `dotnet BgpGen.dll --help examples` |
+
+On Windows use `Get-FileHash -Algorithm SHA256 <archive>`; on Linux use
+`sha256sum <archive>`. Compare the digest with the entry for that filename.
+See the [changelog](https://github.com/jjsridharan/BgpGen/blob/main/CHANGELOG.md)
+for release notes.
+
 ## Explore the CLI
 
 From the repository root, run `dotnet run --project src/BgpGen -- --help`.

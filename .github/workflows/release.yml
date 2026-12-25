@@ -1,0 +1,137 @@
+name: Release packages
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/package.ps1
+      - CHANGELOG.md
+      - docs/releases/**
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Preview version without v (defaults to first changelog entry)
+        required: false
+        type: string
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        name: Validate version, release notes and tag provenance
+        env:
+          PREVIEW: ${{ inputs.version }}
+          PROTECTED: ${{ github.ref_protected }}
+        run: |
+          version="$PREVIEW"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            [[ "$PROTECTED" == true ]] || { echo "::error::Protect release tags before releasing"; exit 1; }
+            git merge-base --is-ancestor HEAD origin/main || { echo "::error::Tag must point to a commit on main"; exit 1; }
+          elif [[ -z "$version" ]]; then
+            version=$(sed -n 's/^- \[v\([^]]*\)\].*/\1/p' CHANGELOG.md | head -1)
+          fi
+          number='(0|[1-9][0-9]*)'
+          pattern="^$number\\.$number\\.$number(-(alpha|beta|rc)\\.$number)?$"
+          [[ "$version" =~ $pattern ]] || { echo "::error::Expected X.Y.Z or X.Y.Z-rc.N, -beta.N or -alpha.N"; exit 1; }
+          test -s "docs/releases/v$version.md" || { echo "::error::Missing versioned release notes"; exit 1; }
+          grep -Fq "(docs/releases/v$version.md)" CHANGELOG.md || { echo "::error::Missing changelog entry"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test BgpGen.slnx -c Release
+      - name: Publish, extract and smoke-test packages
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./.github/scripts/package.ps1 -Version $env:VERSION -OutputDirectory "$env:RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.os }}
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: [prepare, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Check the exact package set and generate checksums
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          files=(BgpGen-v"$VERSION"-{linux-x64.tar.gz,portable.zip,win-x64.zip})
+          test "$(find . -type f | wc -l)" -eq 3
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          sed 's/^/    /' SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BgpGen-v${{ needs.prepare.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_protected
+    needs: [prepare, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: BgpGen-v${{ needs.prepare.outputs.version }}
+          path: dist
+      - name: Create a draft for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          flags=(--draft --verify-tag)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}" \
+            --title "BgpGen $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
