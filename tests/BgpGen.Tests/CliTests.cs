@@ -11,6 +11,110 @@ namespace BgpGen.Tests;
 public sealed partial class CliTests
 {
     /// <summary>
+    /// Help and version requests work without configuration and stay plain when piped.
+    /// </summary>
+    /// <param name="arguments">The information request.</param>
+    /// <param name="expected">A representative detail from the requested topic.</param>
+    [Theory]
+    [InlineData("--help", "--config <FILE>")]
+    [InlineData("-h", "dotnet BgpGen.dll --help examples")]
+    [InlineData("help config", "\"peerAs\": 64513")]
+    [InlineData("--help routes", "prefix,next_hop,as_path,origin")]
+    [InlineData("--help commands", "\"asPath\":[64512]")]
+    [InlineData("--help capabilities", "\"ipv6-unicast\"")]
+    [InlineData("-h examples", "dotnet BgpGen.dll --config docs/examples/receiver/peers.json --output received.csv")]
+    [InlineData("--version", "BgpGen ")]
+    public async Task OfflineHelpIsPipeFriendly(string arguments, string expected)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var process = StartCore(arguments.Split(' '), emulateActions: true);
+        var output = await process.StandardOutput.ReadToEndAsync(limit.Token);
+        var error = await process.StandardError.ReadToEndAsync(limit.Token);
+        await process.WaitForExitAsync(limit.Token);
+        Assert.Equal(0, process.ExitCode);
+        Assert.Empty(error);
+        Assert.DoesNotContain('\u001b', output);
+        Assert.Contains(expected, output);
+        if (arguments == "--help commands")
+        {
+            var lines = output.Split('\n').Where(line => line.StartsWith('{')).ToArray();
+            Assert.Equal(3, lines.Length);
+            foreach (var line in lines)
+            {
+                using var message = JsonDocument.Parse(line);
+                Assert.True(message.RootElement.TryGetProperty("session", out _));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Invalid options must not start a session or insert usage text into the command channel.
+    /// </summary>
+    /// <param name="arguments">Malformed invocation.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData("--help unknown")]
+    [InlineData("--unknown")]
+    [InlineData("--commands")]
+    [InlineData("--config --commands")]
+    [InlineData("--config first.json --config second.json")]
+    [InlineData("--config=first.json --config second.json")]
+    [InlineData("--config peers.json --commands false")]
+    [InlineData("--commands --help")]
+    [InlineData("--config peers.json --commands --commands")]
+    [InlineData("--config peers.json --output")]
+    [InlineData("--config peers.json --verbose --log-level debug")]
+    [InlineData("--config peers.json --log-level")]
+    [InlineData("--config peers.json --log-level verbose")]
+    [InlineData("--config peers.json --log-level 0")]
+    public async Task UsageErrorsGoToStandardError(string arguments)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var process = Start(arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        await process.WaitForExitAsync(limit.Token);
+        Assert.Equal(2, process.ExitCode);
+        Assert.Empty(await process.StandardOutput.ReadToEndAsync(limit.Token));
+        Assert.NotEmpty(await process.StandardError.ReadToEndAsync(limit.Token));
+    }
+
+    /// <summary>
+    /// Disabling operational diagnostics must not turn a startup failure into a silent exit.
+    /// </summary>
+    [Fact]
+    public async Task SilentModeStillReportsMissingConfiguration()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.json");
+        using var process = Start("--config", missing, "--log-level", "none");
+        await process.WaitForExitAsync(limit.Token);
+        Assert.Equal(1, process.ExitCode);
+        Assert.Contains(Path.GetFileName(missing), await process.StandardError.ReadToEndAsync(limit.Token));
+        Assert.Empty(await process.StandardOutput.ReadToEndAsync(limit.Token));
+    }
+
+    /// <summary>
+    /// Reads the OS-assigned endpoint from the plain stderr listener diagnostic.
+    /// </summary>
+    /// <param name="process">Running CLI with redirected diagnostics.</param>
+    /// <param name="token">Test deadline.</param>
+    /// <returns>The listener endpoint.</returns>
+    private static async Task<IPEndPoint> ReadListenerAsync(Process process, CancellationToken token)
+    {
+        const string marker = "Listening on ";
+        while (await process.StandardError.ReadLineAsync(token) is string line)
+        {
+            Assert.DoesNotContain('\u001b', line);
+            int start = line.IndexOf(marker, StringComparison.Ordinal);
+            if (start >= 0)
+            {
+                return IPEndPoint.Parse(line[(start + marker.Length)..]);
+            }
+        }
+
+        throw new EndOfStreamException("BgpGen exited before reporting its listener.");
+    }
+
+    /// <summary>
     /// Checks native IPv6 and directional extended next-hop permissions on a real CLI connection.
     /// </summary>
     /// <param name="localOffer">Whether the CLI advertises the capability under test.</param>
@@ -246,13 +350,30 @@ public sealed partial class CliTests
     /// <returns>The owned child process.</returns>
     private static Process Start(params string[] args)
     {
+        return StartCore(args, emulateActions: false);
+    }
+
+    /// <summary>
+    /// Starts the CLI with an optional CI profile scoped to the child process.
+    /// </summary>
+    /// <param name="args">CLI switches and values.</param>
+    /// <param name="emulateActions">Exercise Spectre's GitHub Actions terminal detection.</param>
+    /// <returns>The owned child process.</returns>
+    private static Process StartCore(string[] args, bool emulateActions)
+    {
         var info = new ProcessStartInfo("dotnet")
         {
             UseShellExecute = false,
             RedirectStandardError = true,
             RedirectStandardInput = args.Contains("--commands"),
-            RedirectStandardOutput = args.Contains("--commands"),
+            RedirectStandardOutput = true,
         };
+        if (emulateActions)
+        {
+            info.Environment["GITHUB_ACTIONS"] = "true";
+            info.Environment["CI"] = "true";
+            info.Environment.Remove("NO_COLOR");
+        }
         info.ArgumentList.Add(typeof(BgpHandshake).Assembly.Location);
         foreach (string arg in args)
         {

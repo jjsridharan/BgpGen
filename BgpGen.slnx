@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/BgpGen.Benchmarks/BgpGen.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/BgpGen/BgpGen.csproj" />
   </Folder>

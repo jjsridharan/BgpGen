@@ -1,6 +1,9 @@
-using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using BgpGen.Logging;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BgpGen;
 
@@ -9,6 +12,33 @@ namespace BgpGen;
 /// </summary>
 public sealed class BgpPeerSessionManager
 {
+    /// <summary>
+    /// Last ID allocated across all peers in this process. Failed handshakes do not consume IDs.
+    /// </summary>
+    private static long lastSessionId;
+
+    /// <summary>
+    /// Receives structured diagnostics for this peer without relying on process-wide listeners.
+    /// </summary>
+    private readonly ILogger<BgpPeerSessionManager> logger;
+
+    /// <summary>
+    /// Creates a peer manager with operational logging disabled.
+    /// </summary>
+    public BgpPeerSessionManager()
+        : this(NullLogger<BgpPeerSessionManager>.Instance)
+    {
+    }
+
+    /// <summary>
+    /// Creates a peer manager with caller-provided diagnostics.
+    /// </summary>
+    /// <param name="logger">Logger owned by the caller.</param>
+    public BgpPeerSessionManager(ILogger<BgpPeerSessionManager> logger)
+    {
+        this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
     /// <summary>
     /// Protects selection, promotion and cleanup for this peer, never network I/O.
     /// </summary>
@@ -157,6 +187,7 @@ public sealed class BgpPeerSessionManager
         }
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        string peerName = PeerName ?? peerEndpoint.Address.ToString();
         bool inboundOccupied = false;
         clock ??= TimeProvider.System;
         try
@@ -237,16 +268,17 @@ public sealed class BgpPeerSessionManager
                         using (var connect = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, deadline.Token))
                         {
                             outboundProgress.State = BgpSessionState.Connect;
+                            BgpLog.Connecting(logger, peerName, peerEndpoint);
                             await socket.ConnectAsync(peerEndpoint, connect.Token);
                         }
                     }
                     catch (OperationCanceledException) when (!lifetime.IsCancellationRequested)
                     {
-                        Trace.TraceWarning($"BGP connection to {peerEndpoint} timed out.");
+                        BgpLog.ConnectionFailed(logger, peerName, peerEndpoint, "TCP connect timed out");
                     }
                     catch (SocketException ex)
                     {
-                        Trace.TraceWarning($"BGP connection to {peerEndpoint}: {ex.Message}");
+                        BgpLog.ConnectionFailed(logger, peerName, peerEndpoint, ex.Message);
                     }
 
                     if (socket.Connected)
@@ -256,6 +288,10 @@ public sealed class BgpPeerSessionManager
                 }
 
                 outboundProgress.State = dial ? BgpSessionState.Active : BgpSessionState.Idle;
+                if (dial && !lifetime.IsCancellationRequested)
+                {
+                    BgpLog.Retry(logger, peerName, retry);
+                }
                 await Task.Delay(retry, clock, lifetime.Token);
             }
         }
@@ -267,6 +303,7 @@ public sealed class BgpPeerSessionManager
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, lost.Token);
             var progress = outbound ? outboundProgress : inboundProgress;
             var candidate = new Candidate(outbound, lost, progress);
+            string sessionId = "-";
             try
             {
                 // The accept loop starts only one inbound candidate, which claims the slot before its first await.
@@ -280,6 +317,9 @@ public sealed class BgpPeerSessionManager
                 var peer = await BgpHandshake.ExchangeOpenAsync(stream, localOpen, peerAs, opening.Token, () =>
                 {
                     progress.State = BgpSessionState.OpenSent;
+                }, notification =>
+                {
+                    BgpLog.Notification(logger, peerName, sessionId, "sent", notification.ErrorCode, notification.ErrorSubcode);
                 });
                 var addPath = BgpAddPath.Negotiate(localOpen, peer);
                 lock (gate)
@@ -310,29 +350,47 @@ public sealed class BgpPeerSessionManager
                 }
                 catch (OperationCanceledException) when (confirmDeadline.IsCancellationRequested && !stop.IsCancellationRequested)
                 {
-                    await SendNotificationAsync(stream, BgpNotificationMessage.HoldTimerExpired, clock, stop.Token);
-                    throw;
+                    BgpLog.HoldExpired(logger, peerName, sessionId, BgpSessionState.OpenConfirm);
+                    await SendNotificationAsync(stream, peerName, sessionId, BgpNotificationMessage.HoldTimerExpired, clock, stop.Token);
+                    return;
                 }
                 lock (gate)
                 {
                     stop.Token.ThrowIfCancellationRequested();
+                    // Assign at establishment, not when initial advertisements finish or commands become ready.
+                    sessionId = Interlocked.Increment(ref lastSessionId).ToString(CultureInfo.InvariantCulture);
                     progress.State = BgpSessionState.Established;
                 }
 
-                await RunEstablishedAsync(stream, peer, outbound, hold, BgpMpCapabilities.Negotiate(localOpen, peer), addPath,
+                var capabilities = BgpMpCapabilities.Negotiate(localOpen, peer);
+                BgpLog.SessionEstablished(logger, peerName, sessionId, peerEndpoint.Address, peer.MyAs, outbound ? "outbound" : "inbound", hold);
+                BgpLog.Capabilities(logger, peerName, sessionId, capabilities.Ipv4, capabilities.Ipv6,
+                    capabilities.SendExtended, capabilities.ReceiveExtended, addPath.Send, addPath.Receive);
+                await RunEstablishedAsync(stream, peerName, sessionId, peer, outbound, hold, capabilities, addPath,
                     localOpen.MyAs == peer.MyAs, clock, stop.Token);
             }
             catch (OperationCanceledException) when (lost.IsCancellationRequested && !lifetime.IsCancellationRequested)
             {
-                await SendNotificationAsync(stream, BgpNotificationMessage.ConnectionCollisionResolution, clock, lifetime.Token);
+                await SendNotificationAsync(stream, peerName, sessionId, BgpNotificationMessage.ConnectionCollisionResolution, clock, lifetime.Token);
             }
             catch (OperationCanceledException) when (!lifetime.IsCancellationRequested)
             {
-                Trace.TraceWarning($"BGP handshake timeout for {peerEndpoint}.");
+                BgpLog.HandshakeFailed(logger, peerName, "OPEN exchange timed out");
+            }
+            catch (BgpNotificationException ex)
+            {
+                BgpLog.Notification(logger, peerName, sessionId, "received", ex.Notification.ErrorCode, ex.Notification.ErrorSubcode);
             }
             catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
             {
-                Trace.TraceWarning($"BGP session to {peerEndpoint} ended: {ex.Message}");
+                if (progress.State == BgpSessionState.Established)
+                {
+                    BgpLog.SessionEnded(logger, peerName, sessionId, ex.Message);
+                }
+                else
+                {
+                    BgpLog.HandshakeFailed(logger, peerName, ex.Message);
+                }
             }
             finally
             {
@@ -358,13 +416,16 @@ public sealed class BgpPeerSessionManager
     /// Receives complete frames while an independent writer sends periodic KEEPALIVEs.
     /// </summary>
     /// <param name="stream">Established connection.</param>
+    /// <param name="peerName">Peer identity for diagnostic events.</param>
+    /// <param name="sessionId">Process-local ID shared by diagnostics and live commands.</param>
     /// <param name="peer">Validated peer OPEN.</param>
     /// <param name="outbound">Whether this connection was initiated locally.</param>
     /// <param name="holdSeconds">Negotiated hold time; zero disables both protocol timers.</param>
     /// <param name="capabilities">Negotiated families and directional next-hop capabilities.</param>
     /// <param name="clock">Protocol timer clock.</param>
     /// <param name="token">Ends both directions of this connection.</param>
-    private async Task RunEstablishedAsync(Stream stream, BgpOpenMessage peer, bool outbound, ushort holdSeconds, BgpMpCapabilities capabilities, BgpAddPath addPath, bool internalPeer, TimeProvider clock, CancellationToken token)
+    private async Task RunEstablishedAsync(Stream stream, string peerName, string sessionId, BgpOpenMessage peer, bool outbound,
+        ushort holdSeconds, BgpMpCapabilities capabilities, BgpAddPath addPath, bool internalPeer, TimeProvider clock, CancellationToken token)
     {
         var hold = holdSeconds == 0 ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(holdSeconds);
         using var expired = new CancellationTokenSource();
@@ -403,14 +464,14 @@ public sealed class BgpPeerSessionManager
         }
         catch (OperationCanceledException) when (expired.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            await SendNotificationAsync(stream, BgpNotificationMessage.HoldTimerExpired, clock, token);
-            Trace.TraceWarning("BGP hold timer expired.");
+            BgpLog.HoldExpired(logger, peerName, sessionId, BgpSessionState.Established);
+            await SendNotificationAsync(stream, peerName, sessionId, BgpNotificationMessage.HoldTimerExpired, clock, token);
         }
 
         async Task RunCommandsAsync(BgpLiveCommands source, Task replayComplete)
         {
             await replayComplete.WaitAsync(stop.Token);
-            await source.ServeSessionAsync(PeerName, capabilities, addPath.Send, internalPeer, WriteCommandAsync, stop.Token);
+            await source.ServeSessionAsync(PeerName, sessionId, capabilities, addPath.Send, internalPeer, WriteCommandAsync, stop.Token);
 
             ValueTask WriteCommandAsync(Memory<byte> frame, int length)
             {
@@ -444,13 +505,14 @@ public sealed class BgpPeerSessionManager
 
                 if (type == BgpMessageType.Update)
                 {
-                    if (EndOfRibReceived is { } observe && BgpEndOfRib.ReadFamily(payload) is { } family)
+                    if (BgpEndOfRib.ReadFamily(payload) is { } family)
                     {
                         if (family == BgpAfi.Ipv6 && !capabilities.Ipv6)
                         {
                             throw new InvalidDataException("Received IPv6 EOR without negotiated IPv6 unicast.");
                         }
-                        observe(family);
+                        BgpLog.EndOfRib(logger, peerName, sessionId, "received", family);
+                        EndOfRibReceived?.Invoke(family);
                     }
                     if (DecodedUpdateReceived is not null || Ipv4UpdateReceived is not null)
                     {
@@ -481,6 +543,9 @@ public sealed class BgpPeerSessionManager
         async Task SendUpdatesAsync(IAsyncEnumerable<BgpUpdateMessage> updates)
         {
             byte[] buffer = new byte[BgpMessageHeader.MaxLength];
+            bool logReplay = logger.IsEnabled(LogLevel.Information);
+            long started = logReplay ? clock.GetTimestamp() : 0;
+            long written = 0;
             bool reported = false;
             await foreach (var update in updates.WithCancellation(stop.Token))
             {
@@ -489,7 +554,7 @@ public sealed class BgpPeerSessionManager
                 {
                     if (!reported)
                     {
-                        Trace.TraceWarning("Skipping UPDATEs with an unnegotiated MP family or next-hop encoding.");
+                        BgpLog.UnsupportedFamily(logger, peerName, sessionId);
                         reported = true;
                     }
                     continue;
@@ -497,8 +562,13 @@ public sealed class BgpPeerSessionManager
                 var outboundUpdate = BgpRoutePolicyAttributes.ForPeer(update, internalPeer);
                 int length = outboundUpdate.Write(buffer.AsSpan(BgpMessageHeader.Size), addPath.Send);
                 await WriteFrameAsync(BgpMessageType.Update, buffer, length);
+                written++;
             }
 
+            if (logReplay)
+            {
+                BgpLog.ReplayCompleted(logger, peerName, sessionId, written, clock.GetElapsedTime(started).TotalMilliseconds);
+            }
             ready?.TrySetResult();
             if (EndOfRib is not null)
             {
@@ -506,10 +576,11 @@ public sealed class BgpPeerSessionManager
             }
             await Task.Delay(Timeout.InfiniteTimeSpan, stop.Token);
 
-            ValueTask WriteMarker(BgpUpdateMessage marker)
+            async ValueTask WriteMarker(BgpUpdateMessage marker)
             {
                 int length = marker.Write(buffer.AsSpan(BgpMessageHeader.Size), addPath.Send);
-                return WriteFrameAsync(BgpMessageType.Update, buffer, length);
+                await WriteFrameAsync(BgpMessageType.Update, buffer, length);
+                BgpLog.EndOfRib(logger, peerName, sessionId, "sent", marker.Attributes.Count == 0 ? BgpAfi.Ipv4 : BgpAfi.Ipv6);
             }
         }
 
@@ -531,10 +602,13 @@ public sealed class BgpPeerSessionManager
     /// Attempts the terminal notification without letting a dead connection stall cleanup.
     /// </summary>
     /// <param name="stream">Closing connection.</param>
+    /// <param name="peerName">Peer identity for diagnostic events.</param>
+    /// <param name="sessionId">Established session ID or a dash during the handshake.</param>
     /// <param name="notification">The terminal reason to send to the peer.</param>
     /// <param name="clock">Write timeout clock.</param>
     /// <param name="token">Supervisor cancellation token.</param>
-    private static async Task SendNotificationAsync(Stream stream, BgpNotificationMessage notification, TimeProvider clock, CancellationToken token)
+    private async Task SendNotificationAsync(Stream stream, string peerName, string sessionId, BgpNotificationMessage notification,
+        TimeProvider clock, CancellationToken token)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1), clock);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
@@ -543,10 +617,11 @@ public sealed class BgpPeerSessionManager
         try
         {
             await BgpMessageWriter.WriteAsync(stream, (byte)BgpMessageType.Notification, buffer, length, stop.Token);
+            BgpLog.Notification(logger, peerName, sessionId, "sent", notification.ErrorCode, notification.ErrorSubcode);
         }
         catch (Exception ex) when (ex is IOException or SocketException || ex is OperationCanceledException && timeout.IsCancellationRequested)
         {
-            Trace.TraceWarning($"BGP terminal NOTIFICATION could not be delivered: {ex.Message}");
+            BgpLog.NotificationFailed(logger, peerName, sessionId, ex.Message);
         }
     }
 

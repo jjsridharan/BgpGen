@@ -139,14 +139,17 @@ internal sealed class BgpLiveCommands(TextWriter output)
     /// <summary>
     /// Serves one session after replay. Unsent commands never migrate to a new connection.
     /// </summary>
+    /// <param name="peerName">Configured peer name for readiness events.</param>
+    /// <param name="sessionId">Process-local decimal string allocated at establishment.</param>
     /// <param name="mp">Negotiated multiprotocol permissions.</param>
     /// <param name="families">Negotiated outbound ADD-PATH families.</param>
+    /// <param name="internalPeer">Whether this is an iBGP connection.</param>
     /// <param name="write">The session's ordered writer.</param>
     /// <param name="token">This session's lifetime.</param>
-    internal async Task ServeSessionAsync(string? peerName, BgpMpCapabilities mp, BgpAddPathFamilies families, bool internalPeer,
+    internal async Task ServeSessionAsync(string? peerName, string sessionId, BgpMpCapabilities mp, BgpAddPathFamilies families, bool internalPeer,
         Func<Memory<byte>, int, ValueTask> write, CancellationToken token)
     {
-        var session = new Session(Guid.NewGuid().ToString("N"),
+        var session = new Session(sessionId,
             Channel.CreateBounded<(Command, TaskCompletionSource<string>)>(1));
         byte[] buffer = new byte[BgpMessageHeader.MaxLength];
         sessions[session.Id] = session;

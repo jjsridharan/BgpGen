@@ -37,6 +37,19 @@ the local write succeeded; check the **receiver's CSV** to demonstrate receipt.
 Stop both processes when done. Do not target an external controller or launch a
 scale test without explicit authorization for the target and workload.
 
+## Logging and performance testing
+
+- Use source-generated `LoggerMessage` methods with `ILogger<T>` for lifecycle events.
+  Keep Spectre rendering in the CLI and off the per-prefix and per-UPDATE hot paths.
+- Use `--log-level none` for CLI benchmarks and automated runs that do not need
+  diagnostics. Keep the default level when discovering an assigned listener port
+  from stderr. Use `--verbose` only for troubleshooting.
+- For in-process benchmarks or tests that do not need logs, the parameterless
+  `BgpPeerSessionManager` uses `NullLogger<BgpPeerSessionManager>.Instance`.
+  Inject `FakeLogger<BgpPeerSessionManager>` to assert event IDs and structured
+  fields rather than rendered messages. Still verify protocol behavior on the wire.
+- Never mix diagnostics with JSON Lines on stdout or received-route CSV data.
+
 ## Coding guidelines
 
 - Target .NET 10. Use async APIs for I/O and pass cancellation tokens through to the underlying operation. Keep parsing and encoding synchronous.

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -7,12 +6,20 @@ namespace BgpGen.Tests;
 
 public sealed partial class CliTests
 {
-    [Fact]
-    public async Task QuickStartReceiverRecordsTheAnnouncementsAndWithdrawal()
+    /// <summary>
+    /// Checks wire receipt and keeps the command channel independent of the sender's logging level.
+    /// </summary>
+    /// <param name="logging">Sender verbosity switches.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData("--verbose")]
+    [InlineData("--log-level none")]
+    [InlineData("--log-level warning")]
+    public async Task QuickStartReceiverRecordsTheAnnouncementsAndWithdrawal(string logging)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = limit.Token;
-        var examples = Path.Combine(AppContext.BaseDirectory, "examples");
+        var examples = Path.Combine(AppContext.BaseDirectory, "docs", "examples");
         var temp = Directory.CreateTempSubdirectory();
         string dump = Path.Combine(temp.FullName, "received.csv");
         var processes = new Stack<Process>();
@@ -27,19 +34,15 @@ public sealed partial class CliTests
             File.WriteAllText(receiverConfig, rx.ToJsonString());
             var receiver = Start("--config", receiverConfig, "--output", dump);
             processes.Push(receiver);
-            string listening;
-            do
-            {
-                listening = await receiver.StandardError.ReadLineAsync(token) ?? throw new EndOfStreamException();
-            } while (!listening.StartsWith("Listening on ", StringComparison.Ordinal));
-            tx[0]!["peerPort"] = IPEndPoint.Parse(listening["Listening on ".Length..listening.IndexOf(';')]).Port;
+            tx[0]!["peerPort"] = (await ReadListenerAsync(receiver, token)).Port;
             tx[0]!["listenPort"] = 0;
             string senderConfig = Path.Combine(temp.FullName, "sender.json");
             File.WriteAllText(senderConfig, tx.ToJsonString());
-            var sender = Start("--config", senderConfig, "--commands");
+            var sender = Start(["--config", senderConfig, "--commands", .. logging.Split(' ', StringSplitOptions.RemoveEmptyEntries)]);
             processes.Push(sender);
             var ready = JsonSerializer.Deserialize<JsonElement>(await sender.StandardOutput.ReadLineAsync(token) ?? throw new EndOfStreamException());
             Assert.Equal("ready", ready.GetProperty("event").GetString());
+            Assert.Equal("1", ready.GetProperty("session").GetString());
             await sender.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
             {
                 id = "w1", session = ready.GetProperty("session").GetString(), op = "withdraw", prefix = "203.0.113.0/25",
@@ -61,6 +64,20 @@ public sealed partial class CliTests
             Assert.StartsWith("127.0.0.1,announce,203.0.113.0/25,192.0.2.1,64512,igp,", rows[1]);
             Assert.StartsWith("127.0.0.1,announce,203.0.113.128/25,192.0.2.1,64512,igp,", rows[2]);
             Assert.StartsWith("127.0.0.1,withdraw,203.0.113.0/25,", rows[3]);
+            sender.Kill();
+            await sender.WaitForExitAsync(token);
+            var diagnostics = await sender.StandardError.ReadToEndAsync(token);
+            Assert.DoesNotContain('\u001b', diagnostics);
+            if (logging is "" or "--verbose")
+            {
+                Assert.Contains(" INFO [200] router-a [1] established", diagnostics);
+                Assert.Contains(" INFO [400] router-a [1] initial advertisements: UPDATE frames written=1 ", diagnostics);
+                Assert.Equal(logging == "--verbose", diagnostics.Contains(" DEBUG [206] ", StringComparison.Ordinal));
+            }
+            else
+            {
+                Assert.Empty(diagnostics);
+            }
         }
         finally
         {

@@ -1,5 +1,10 @@
 # Benchmark: time to deliver BGP announcements
 
+For a repeatable **local before/after** comparison, use the
+[loopback benchmark project](../benchmarks/BgpGen.Benchmarks/README.md).
+Its receiver validates decoded routes and EOR; the historical network
+measurements below use different timing boundaries.
+
 ## Setup
 
 These benchmarks compare specific workloads and configurations. ExaBGP was configured using static routes, while BgpGen used CSV-based route inputs. Results represent cold-start delivery performance and should not be interpreted as a general comparison of protocol implementations, steady-state throughput or supported capabilities.

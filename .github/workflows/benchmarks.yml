@@ -1,0 +1,53 @@
+name: BgpGen benchmarks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bgpgen-benchmarks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: Loopback comparison (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Compare the PR merge result with its base on the same runner
+        id: benchmark
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          ./benchmarks/BgpGen.Benchmarks/Compare.ps1 -Baseline $env:BASE_SHA -Quick -Runs 4 -RoutesPerFamily 1000
+      - name: Summarize measurements
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOME: ${{ steps.benchmark.outcome }}
+        run: |
+          if [ "$OUTCOME" = success ]; then
+            cat benchmarks/BgpGen.Benchmarks/results/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Benchmark did not complete. See job logs; no valid comparison."
+            echo "No valid benchmark comparison. See job logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Attach report and raw measurements
+        if: steps.benchmark.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bgpgen-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+          path: benchmarks/BgpGen.Benchmarks/results/
+          if-no-files-found: error
+          retention-days: 14
