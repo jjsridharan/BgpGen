@@ -1,7 +1,10 @@
 # 01. Your first BGP session
 
-You need the .NET 10 SDK and two terminals in the repository root. No external
-router or administrator privileges are required.
+Open two terminals in the repository root or extracted release directory.
+The commands below use the .NET 10 SDK from source. For a download, replace
+`dotnet run -c Release --project src/BgpGen --` with `.\BgpGen.exe` (Windows),
+`./BgpGen` (Linux), or `dotnet BgpGen.dll` (portable). No external router or
+administrator privileges are required.
 
 ```mermaid
 flowchart LR
