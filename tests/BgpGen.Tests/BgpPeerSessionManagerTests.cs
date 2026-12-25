@@ -9,7 +9,7 @@ namespace BgpGen.Tests;
 /// <summary>
 /// Exercises session ownership using two real TCP connections to a scripted BGP peer.
 /// </summary>
-public sealed class BgpPeerSessionManagerTests
+public sealed partial class BgpPeerSessionManagerTests
 {
     /// <summary>
     /// Verifies actual CSV-to-wire frames, including a complete replay on a replacement TCP session.
