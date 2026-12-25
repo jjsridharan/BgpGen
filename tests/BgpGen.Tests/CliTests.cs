@@ -27,7 +27,7 @@ public sealed partial class CliTests
     public async Task OfflineHelpIsPipeFriendly(string arguments, string expected)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        using var process = Start(arguments.Split(' '));
+        using var process = StartCore(arguments.Split(' '), emulateActions: true);
         var output = await process.StandardOutput.ReadToEndAsync(limit.Token);
         var error = await process.StandardError.ReadToEndAsync(limit.Token);
         await process.WaitForExitAsync(limit.Token);
@@ -350,6 +350,17 @@ public sealed partial class CliTests
     /// <returns>The owned child process.</returns>
     private static Process Start(params string[] args)
     {
+        return StartCore(args, emulateActions: false);
+    }
+
+    /// <summary>
+    /// Starts the CLI with an optional CI profile scoped to the child process.
+    /// </summary>
+    /// <param name="args">CLI switches and values.</param>
+    /// <param name="emulateActions">Exercise Spectre's GitHub Actions terminal detection.</param>
+    /// <returns>The owned child process.</returns>
+    private static Process StartCore(string[] args, bool emulateActions)
+    {
         var info = new ProcessStartInfo("dotnet")
         {
             UseShellExecute = false,
@@ -357,6 +368,12 @@ public sealed partial class CliTests
             RedirectStandardInput = args.Contains("--commands"),
             RedirectStandardOutput = true,
         };
+        if (emulateActions)
+        {
+            info.Environment["GITHUB_ACTIONS"] = "true";
+            info.Environment["CI"] = "true";
+            info.Environment.Remove("NO_COLOR");
+        }
         info.ArgumentList.Add(typeof(BgpHandshake).Assembly.Location);
         foreach (string arg in args)
         {

@@ -51,6 +51,8 @@ internal sealed class CliHelp(ICommandAppSettings settings) : HelpProvider(setti
         var console = AnsiConsole.Create(new AnsiConsoleSettings
         {
             Ansi = plain ? AnsiSupport.No : AnsiSupport.Detect,
+            // CI profile enrichment can otherwise re-enable ANSI for redirected output.
+            Enrichment = new ProfileEnrichment { UseDefaultEnrichers = !plain },
         });
         return console;
     }
