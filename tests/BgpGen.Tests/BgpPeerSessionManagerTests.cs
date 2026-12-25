@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
+using System.Threading.Tasks.Sources;
 using Microsoft.Extensions.Time.Testing;
 
 namespace BgpGen.Tests;
@@ -178,6 +179,145 @@ public sealed class BgpPeerSessionManagerTests
             });
             Assert.Equal(BgpSessionState.Idle, manager.InboundState);
             Assert.Equal(BgpSessionState.Idle, manager.OutboundState);
+        }
+    }
+
+    /// <summary>
+    /// Delivers the replacement socket after the first socket closes but before its candidate task can return.
+    /// </summary>
+    [Fact]
+    public async Task InboundReconnectDuringSocketDisposalReachesEstablished()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = limit.Token;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+
+        // Preconnect both pairs so TCP scheduling cannot move the handoff outside the disposal window.
+        var handoff = new InlineSocketHandoff();
+        using var replacement = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        using var first = new ClosingSocket(() =>
+        {
+            handoff.Deliver(replacement);
+        });
+        await first.ConnectAsync(endpoint, token);
+        using var peer1 = await listener.AcceptTcpClientAsync(token);
+        await replacement.ConnectAsync(endpoint, token);
+        using var peer2 = await listener.AcceptTcpClientAsync(token);
+
+        int accepts = 0;
+        ValueTask<Socket> AcceptAsync(CancellationToken cancellation)
+        {
+            return ++accepts switch
+            {
+                1 => ValueTask.FromResult<Socket>(first),
+                2 => new ValueTask<Socket>(handoff, 0),
+                // No third connection: wait for shutdown just like the CLI's per-peer inbox.
+                _ => Channel.CreateBounded<Socket>(1).Reader.ReadAsync(cancellation),
+            };
+        }
+
+        var manager = new BgpPeerSessionManager { Passive = true };
+        var established = Channel.CreateUnbounded<bool>();
+        manager.Established += (_, outbound) =>
+        {
+            established.Writer.TryWrite(outbound);
+        };
+        var run = manager.RunPeerAsync(Assert.IsType<IPEndPoint>(first.LocalEndPoint), AcceptAsync, endpoint,
+            new BgpOpenMessage(64512, 0, 1, []), 64513, stop.Token);
+        try
+        {
+            byte[] buffer = new byte[4096];
+            foreach (var peer in new[] { peer1, peer2 })
+            {
+                var stream = peer.GetStream();
+                await ExpectFrameAsync(stream, 1, buffer, token);
+                await SendOpenAsync(stream, buffer, 0, token);
+                await ExpectFrameAsync(stream, 4, buffer, token);
+                await BgpMessageWriter.WriteAsync(stream, 4, buffer, 0, token);
+                Assert.False(await established.Reader.ReadAsync(token));
+                Assert.Equal(BgpSessionState.Established, manager.InboundState);
+                peer.Client.Shutdown(SocketShutdown.Send);
+                Assert.Null(await BgpMessageReader.ReadAsync(stream, buffer, token));
+            }
+
+            Assert.True(handoff.ConsumedInline, "The replacement must reach the accept loop before disposal returns.");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            {
+                return run.WaitAsync(token);
+            });
+        }
+    }
+
+    /// <summary>
+    /// A live inbound candidate excludes duplicates but releases its slot after a TCP reset.
+    /// </summary>
+    /// <param name="establish">Complete the handshake before attempting the duplicate connection.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InboundSlotRejectsDuplicateAndReopensAfterReset(bool establish)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = limit.Token;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var local = new BgpTcpListener(new IPEndPoint(IPAddress.Loopback, 0));
+        var manager = new BgpPeerSessionManager { Passive = true };
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        manager.Established += (_, _) =>
+        {
+            ready.TrySetResult();
+        };
+        var run = manager.RunAsync(local, new IPEndPoint(IPAddress.Loopback, 179),
+            new BgpOpenMessage(64512, 0, 1, []), 64513, stop.Token);
+        try
+        {
+            byte[] buffer = new byte[4096];
+            using (var first = new TcpClient(AddressFamily.InterNetwork))
+            {
+                await first.ConnectAsync(local.LocalEndPoint, token);
+                var stream = first.GetStream();
+                await ExpectFrameAsync(stream, 1, buffer, token);
+                if (establish)
+                {
+                    await SendOpenAsync(stream, buffer, 0, token);
+                    await ExpectFrameAsync(stream, 4, buffer, token);
+                    await BgpMessageWriter.WriteAsync(stream, 4, buffer, 0, token);
+                    await ready.Task.WaitAsync(token);
+                }
+
+                using var duplicate = new TcpClient(AddressFamily.InterNetwork);
+                await duplicate.ConnectAsync(local.LocalEndPoint, token);
+                Assert.Null(await BgpMessageReader.ReadAsync(duplicate.GetStream(), buffer, token));
+                Assert.Equal(establish ? BgpSessionState.Established : BgpSessionState.OpenSent, manager.InboundState);
+                first.Client.LingerState = new LingerOption(true, 0);
+                first.Client.Close(0);
+            }
+
+            // A reset has no FIN to await. Wait for the manager to observe the disconnect.
+            while (manager.InboundState != BgpSessionState.Active)
+            {
+                token.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+
+            using var replacement = new TcpClient(AddressFamily.InterNetwork);
+            await replacement.ConnectAsync(local.LocalEndPoint, token);
+            await ExpectFrameAsync(replacement.GetStream(), 1, buffer, token);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            {
+                return run.WaitAsync(token);
+            });
         }
     }
 
@@ -374,5 +514,78 @@ public sealed class BgpPeerSessionManagerTests
         var header = await BgpMessageReader.ReadAsync(stream, buffer, token) ?? throw new EndOfStreamException();
         Assert.Equal(type, header.Type);
         return header;
+    }
+
+    /// <summary>
+    /// Runs a callback once after TCP close, while the first candidate is still on the stack.
+    /// </summary>
+    /// <param name="closed">Delivers the replacement connection.</param>
+    private sealed class ClosingSocket(Action closed) : Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+    {
+        /// <summary>
+        /// Cleared on first disposal because the stream and test both dispose the socket.
+        /// </summary>
+        private Action? callback = closed;
+
+        /// <inheritdoc/>
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                Interlocked.Exchange(ref callback, null)?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>
+    /// One pending accept that resumes the session manager synchronously on the disposing thread.
+    /// </summary>
+    private sealed class InlineSocketHandoff : IValueTaskSource<Socket>
+    {
+        /// <summary>
+        /// Single-use completion source for the second socket.
+        /// </summary>
+        private ManualResetValueTaskSourceCore<Socket> source;
+
+        /// <summary>
+        /// Whether the accept loop has taken the socket.
+        /// </summary>
+        private bool consumed;
+
+        /// <summary>
+        /// Gets whether the accept loop took the socket before the handoff returned.
+        /// </summary>
+        public bool ConsumedInline { get; private set; }
+
+        /// <summary>
+        /// Completes the pending accept inside the first socket's disposal.
+        /// </summary>
+        /// <param name="socket">Connected replacement socket.</param>
+        public void Deliver(Socket socket)
+        {
+            source.SetResult(socket);
+            ConsumedInline = consumed;
+        }
+
+        /// <inheritdoc/>
+        public Socket GetResult(short token)
+        {
+            consumed = true;
+            return source.GetResult(token);
+        }
+
+        /// <inheritdoc/>
+        public ValueTaskSourceStatus GetStatus(short token)
+        {
+            return source.GetStatus(token);
+        }
+
+        /// <inheritdoc/>
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+        {
+            // Posting back to the test runner's context would reintroduce the scheduling race.
+            source.OnCompleted(continuation, state, token, flags & ~ValueTaskSourceOnCompletedFlags.UseSchedulingContext);
+        }
     }
 }

@@ -15,7 +15,9 @@ optional output file records what the neighbor advertises back.
    by default the peer both listens and dials. An optional per-peer `Passive`
    setting disables outbound TCP attempts, including retries after disconnect.
    Inbound sessions still exchange OPENs, KEEPALIVEs, and routes normally.
-   The session layer resolves simultaneous connections after OPEN exchange,
+   Reject duplicate inbound connections while an inbound handshake or session
+   is live. After it ends, let an immediate reconnect wait for cleanup.
+   The session layer resolves simultaneous inbound and outbound connections after OPEN exchange,
    not in the TCP listener. Start with IPv4 unicast. Reject unsupported
    configuration explicitly; offering a capability does not mean the neighbor
    negotiated it.
