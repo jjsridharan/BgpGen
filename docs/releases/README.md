@@ -14,11 +14,11 @@
 4. Before tagging, verify that an active repository tag ruleset covers `v*`
    and limits creation, updates and deletion to release maintainers.
    From an up-to-date local `main`, tag the reviewed commit and push just
-   that tag. For example, for the first candidate:
+   that tag. For example, for the first stable release:
 
    ```sh
-   git tag -a v1.0.0-rc.1 -m "BgpGen v1.0.0-rc.1"
-   git push origin refs/tags/v1.0.0-rc.1
+   git tag -a v1.0.0 -m "BgpGen v1.0.0"
+   git push origin refs/tags/v1.0.0
    ```
 
 5. A protected tag push repeats validation, checks that the commit is on
@@ -31,7 +31,7 @@ For a local packaging check, run PowerShell 7.3+ from the repository root
 with the .NET 10 SDK and a new output directory:
 
 ```powershell
-./.github/scripts/package.ps1 -Version 1.0.0-rc.1 -OutputDirectory ./bin/packages
+./.github/scripts/package.ps1 -Version 1.0.0 -OutputDirectory ./bin/packages
 ```
 
 Windows produces the self-contained ZIP. Linux x64 produces the self-contained
