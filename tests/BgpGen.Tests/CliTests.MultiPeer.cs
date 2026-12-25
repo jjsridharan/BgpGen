@@ -44,17 +44,18 @@ public sealed partial class CliTests
             {
                 for (int i = 0; i < 2; i++)
                 {
-                    Assert.StartsWith("Loaded ", await proc.StandardError.ReadLineAsync(token));
+                    Assert.Contains(" INFO [100] Loaded ", await proc.StandardError.ReadLineAsync(token));
                 }
-                var line = await proc.StandardError.ReadLineAsync(token) ?? throw new EndOfStreamException();
-                Assert.StartsWith("Listening on ", line);
-                var endpoint = IPEndPoint.Parse(line["Listening on ".Length..line.IndexOf(';')]);
+                var endpoint = await ReadListenerAsync(proc, token);
                 File.Delete(Routes("common.csv"));
                 File.Delete(Routes("other.csv"));
                 byte[] buffer = new byte[4096];
                 var a = await Connect(1);
                 var b = await Connect(2);
                 var c = await Connect(3);
+                Assert.Equal("1", a.session);
+                Assert.Equal("2", b.session);
+                Assert.Equal("3", c.session);
                 var oldStream = b.client.GetStream();
                 if (notify)
                 {
@@ -76,7 +77,7 @@ public sealed partial class CliTests
                     Assert.Equal(new BgpMessageHeader(27, 2), await BgpMessageReader.ReadAsync(a.client.GetStream(), buffer, token));
                 }
                 var replacement = await Connect(2);
-                Assert.NotEqual(b.session, replacement.session);
+                Assert.Equal("4", replacement.session);
                 await Withdraw(b.session, "stale_session");
                 foreach (var active in new[] { a, replacement, c })
                 {
@@ -109,7 +110,9 @@ public sealed partial class CliTests
                 async Task Withdraw(string session, string status)
                 {
                     await proc.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { session, id = "w", op = "withdraw", prefix = "203.0.113.0/24" }));
-                    Assert.Equal(status, (await Response()).GetProperty("status").GetString());
+                    var response = await Response();
+                    Assert.Equal(session, response.GetProperty("session").GetString());
+                    Assert.Equal(status, response.GetProperty("status").GetString());
                 }
 
                 async Task<JsonElement> Response()

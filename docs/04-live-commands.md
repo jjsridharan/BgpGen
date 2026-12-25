@@ -9,10 +9,14 @@ JSON commands in its terminal or pipe them in from a script (stdin). BgpGen
 prints replies on stdout and logs on stderr. No third peer or command server
 is needed. A header-only CSV is valid if all routes will be dynamic.
 
-1. Read one JSON object per stdout line. Wait for `{"event":"ready","peer":"router-a","session":"..."}` for the intended peer.
+1. Read one JSON object per stdout line. Wait for `{"event":"ready","peer":"router-a","session":"1"}` for the intended peer.
    This means the initial CSV writes completed **locally**, not that the peer
    installed the routes. Delayed or withheld EOR does not block this event.
-2. Use that opaque session string in each stdin command. With the loopback
+   IDs are decimal strings assigned at establishment, starting at `"1"` across
+   all peers in one process. A reconnect gets a new ID. Peers can finish their
+   initial writes in a different order, so match `ready` by peer, not by number.
+   Discard saved IDs on process restart: numbers can be reused.
+2. Use that quoted session string in each stdin command. With the loopback
    peers from chapter 1, replace `SESSION` and enter one line at a time:
 
    ```jsonl

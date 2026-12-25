@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 
 namespace BgpGen.Tests;
@@ -21,9 +23,11 @@ public sealed partial class BgpPeerSessionManagerTests
         var routes = Channel.CreateBounded<BgpUpdateMessage>(1);
         var received = new TaskCompletionSource<BgpIpv4Prefix>(TaskCreationOptions.RunContinuationsAsynchronously);
         var replay = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var manager = new BgpPeerSessionManager
+        var logger = new FakeLogger<BgpPeerSessionManager>();
+        var manager = new BgpPeerSessionManager(logger)
         {
             Passive = true,
+            PeerName = "receiver",
             EndOfRib = new(0, null),
             OutboundUpdates = cancellation =>
             {
@@ -62,6 +66,27 @@ public sealed partial class BgpPeerSessionManagerTests
             Assert.True(session.IsCancellationRequested);
             Assert.Equal(BgpSessionState.Active, manager.InboundState);
             Assert.False(run.IsCompleted);
+            var records = logger.Collector.GetSnapshot();
+            var established = Assert.Single(records, record =>
+            {
+                return record.Id.Id == 200;
+            });
+            var sessionId = established.GetStructuredStateValue("SessionId");
+            Assert.True(long.TryParse(sessionId, out long number) && number > 0);
+            var notification = Assert.Single(records, record =>
+            {
+                return record.Id.Id == 300;
+            });
+            Assert.Equal(LogLevel.Warning, notification.Level);
+            Assert.Equal("receiver", notification.GetStructuredStateValue("Peer"));
+            Assert.Equal(sessionId, notification.GetStructuredStateValue("SessionId"));
+            Assert.Equal("received", notification.GetStructuredStateValue("Direction"));
+            Assert.Equal("6", notification.GetStructuredStateValue("ErrorCode"));
+            Assert.Equal("2", notification.GetStructuredStateValue("ErrorSubcode"));
+            Assert.DoesNotContain(records, record =>
+            {
+                return record.Id.Id == 400;
+            });
         }
         finally
         {

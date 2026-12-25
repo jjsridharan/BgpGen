@@ -30,9 +30,11 @@ public static class BgpHandshake
     /// <param name="expectedPeerAs">Configured peer AS.</param>
     /// <param name="cancellationToken">Cancels the exchange.</param>
     /// <param name="openSent">Optional progress callback after the complete local OPEN has been written.</param>
+    /// <param name="notificationSent">Reports a rejection only after the local write completes.</param>
     /// <returns>The validated remote OPEN.</returns>
     internal static async Task<BgpOpenMessage> ExchangeOpenAsync(Stream stream, BgpOpenMessage localOpen,
-        ushort expectedPeerAs, CancellationToken cancellationToken, Action? openSent = null)
+        ushort expectedPeerAs, CancellationToken cancellationToken, Action? openSent = null,
+        Action<BgpNotificationMessage>? notificationSent = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(localOpen);
@@ -59,6 +61,7 @@ public static class BgpHandshake
         {
             length = BgpNotificationMessage.BadPeerAs.Write(buffer.AsSpan(BgpMessageHeader.Size));
             await BgpMessageWriter.WriteAsync(stream, (byte)BgpMessageType.Notification, buffer, length, cancellationToken);
+            notificationSent?.Invoke(BgpNotificationMessage.BadPeerAs);
             throw new InvalidDataException($"Expected peer AS {expectedPeerAs}, received {peer.MyAs}.");
         }
 

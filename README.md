@@ -6,6 +6,46 @@ It runs on both Linux and Windows with .NET 10.
 
 **[Run your first BGP session](docs/01-first-session.md)** — connect two peers on loopback, announce a route, and verify a withdrawal. No router or admin privileges needed.
 
+## Explore the CLI
+
+From the repository root, run `dotnet run --project src/BgpGen -- --help`.
+For an offline walkthrough, try `dotnet run --project src/BgpGen -- --help examples`.
+Help and `--version` do not need a configuration file or open sockets.
+
+Build and publish outputs include the loopback configurations and CSV files
+under `docs/examples`. Open both terminals in the application directory shown
+by `--help examples` and run the printed commands directly.
+
+| Topic | What it covers |
+|---|---|
+| `--help config` | Required JSON keys, defaults, ports and path resolution |
+| `--help routes` | CSV columns, route attributes and receive dumps |
+| `--help commands` | JSON Lines, session IDs, announcements, withdrawals and replies |
+| `--help capabilities` | IPv6, extended next hops, ADD-PATH and End-of-RIB |
+| `--help examples` | Two-terminal loopback demo and receipt verification |
+
+`-h` and `help <topic>` also work. Set `NO_COLOR=1` or redirect stdout for
+plain text. Live `--commands` replies remain JSON Lines, not styled terminal text.
+
+### Runtime diagnostics
+
+By default, stderr shows each dataset load, bound listener, established session
+and completed initial replay. Replay counts **UPDATE frames written locally**,
+not individual prefixes or remote receipts. One frame can carry many prefixes.
+
+| Switch | What appears on stderr |
+|---|---|
+| `--verbose` or `--log-level debug` | Also show connection attempts, retries, negotiated capabilities and End-of-RIB markers |
+| `--log-level information` | Default lifecycle milestones, warnings and errors |
+| `--log-level warning` | Connection failures, unexpected disconnects, NOTIFICATIONs, timeouts, skipped families and errors |
+| `--log-level error` | Errors only |
+| `--log-level none` | No operational logging; invalid arguments and fatal failures still explain the exit |
+
+Use either `--verbose` or `--log-level`, not both. Redirected stderr uses plain
+UTC timestamps, severity and numeric event IDs. For in-process use, pass an
+`ILogger<BgpPeerSessionManager>` to the constructor; the parameterless constructor
+uses `NullLogger`. No process-wide trace listener is installed.
+
 ## What does a BGP controller test look like?
 
 A BGP controller learns routes from its peers and applies policy to decide
@@ -54,6 +94,10 @@ In this test, the controller is configured to advertise the summary back to
 the same peer. [Architecture details](docs/architecture/README.md).
 
 ## Test a route change
+
+Session IDs start at `"1"` and increase across all peers in one BgpGen process.
+The bracketed ID after the peer name in diagnostics matches the JSON `session`
+string. Use a fresh `ready` event after reconnects or restarts; IDs reset on restart.
 
 After BgpGen sends its initial CSV announcements, you can announce or
 withdraw prefixes on the same established session. Start BgpGen with

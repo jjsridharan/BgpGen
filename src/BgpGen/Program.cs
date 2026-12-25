@@ -1,8 +1,12 @@
-using System.Diagnostics;
+using System.ComponentModel;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading.Channels;
+using BgpGen.Logging;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Spectre.Console.Cli;
 
 namespace BgpGen;
 
@@ -12,49 +16,162 @@ namespace BgpGen;
 internal static class Program
 {
     /// <summary>
-    /// Command syntax printed for help and usage errors.
-    /// </summary>
-    private const string Usage = "Usage: BgpGen --config <peers.json> [--commands] [--output <single-peer.csv>]";
-
-    /// <summary>
     /// Runs until Ctrl+C, a startup error or fatal file I/O failure.
     /// </summary>
     /// <param name="args">CLI switches.</param>
     /// <returns>Zero for normal shutdown/help, two for usage errors, one for other failures.</returns>
     public static async Task<int> Main(string[] args)
     {
-        if (args is ["--help"] or ["-h"])
+        var console = CliHelp.CreateConsole();
+        if (args is ["--help" or "-h" or "help", var topic])
         {
-            Console.WriteLine(Usage);
-            return 0;
+            return CliHelp.PrintTopic(console, topic);
         }
-        var paths = new Dictionary<string, string>(StringComparer.Ordinal);
-        bool commands = false;
-        for (int i = 0; i < args.Length; i++)
+
+        if (args is not ["--help" or "-h" or "help" or "--version" or "-v"] && ValidateInvocation(args) is string error)
         {
-            if (args[i] == "--commands" && !commands)
-            {
-                commands = true;
-                continue;
-            }
-            if (args[i] is not ("--config" or "--output") || i + 1 >= args.Length ||
-                string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal) ||
-                !paths.TryAdd(args[i], args[i + 1]))
-            {
-                Console.Error.WriteLine(Usage);
-                return 2;
-            }
-            i++;
-        }
-        if (!paths.TryGetValue("--config", out string? path))
-        {
-            Console.Error.WriteLine(Usage);
+            Console.Error.WriteLine($"BgpGen: {error}");
+            Console.Error.WriteLine("Run BgpGen --help for usage.");
             return 2;
         }
 
-        using var stop = new CancellationTokenSource();
-        using var trace = new TextWriterTraceListener(Console.Error);
-        Trace.Listeners.Add(trace);
+        var app = new CommandApp<RunCommand>();
+        app.Configure(config =>
+        {
+            config.SetApplicationName("BgpGen");
+            config.SetApplicationVersion(CliHelp.Version);
+            config.Settings.Console = console;
+            config.Settings.CaseSensitivity = CaseSensitivity.All;
+            config.UseStrictParsing();
+            config.PropagateExceptions();
+            config.SetHelpProvider(new CliHelp(config.Settings));
+        });
+
+        try
+        {
+            return await app.RunAsync(args is ["help"] ? ["--help"] : args);
+        }
+        catch (CommandAppException ex)
+        {
+            Console.Error.WriteLine($"BgpGen: {ex.Message}");
+            Console.Error.WriteLine("Run BgpGen --help for usage.");
+            return 2;
+        }
+    }
+
+    /// <summary>
+    /// Preserves strict, separate option values where Spectre would accept duplicates,
+    /// a boolean value after a switch, or its default command name as a missing file path.
+    /// </summary>
+    /// <param name="args">Original command-line tokens.</param>
+    /// <returns>A usage error or null to continue with Spectre parsing.</returns>
+    private static string? ValidateInvocation(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            return "Usage: BgpGen --config <peers.json> [--commands] [--output <file>]";
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < args.Length; i++)
+        {
+            string option = args[i];
+            if (option is not ("--commands" or "--config" or "--output" or "--verbose" or "--log-level"))
+            {
+                return $"Unexpected argument '{option}'.";
+            }
+
+            if (!seen.Add(option))
+            {
+                return $"Specify {option} only once.";
+            }
+
+            if (option is "--config" or "--output" or "--log-level" &&
+                (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal)))
+            {
+                return $"{option} requires a value.";
+            }
+
+            if (option == "--log-level" && args[i].ToLowerInvariant() is not ("debug" or "information" or "warning" or "error" or "none"))
+            {
+                return "Choose --log-level debug, information, warning, error or none.";
+            }
+        }
+
+        if (seen.Contains("--verbose") && seen.Contains("--log-level"))
+        {
+            return "Use either --verbose or --log-level, not both.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Declares the peer runner's options for parsing and generated help.
+    /// </summary>
+    internal sealed class RunSettings : CommandSettings
+    {
+        /// <summary>
+        /// Gets the peer configuration file.
+        /// </summary>
+        [CommandOption("--config <FILE>", true)]
+        [Description("Load one or more peers from a JSON array.")]
+        public required string Config { get; init; }
+
+        /// <summary>
+        /// Gets whether to accept live JSON Lines commands.
+        /// </summary>
+        [CommandOption("--commands")]
+        [Description("Read JSON Lines on stdin; reply on stdout.")]
+        public bool Commands { get; init; }
+
+        /// <summary>
+        /// Gets the optional single-peer receive dump.
+        /// </summary>
+        [CommandOption("--output <FILE>")]
+        [Description("Save received routes to a new CSV (one peer only).")]
+        public string? Output { get; init; }
+
+        /// <summary>
+        /// Gets whether to include connection and protocol diagnostics.
+        /// </summary>
+        [CommandOption("--verbose")]
+        [Description("Show debug diagnostics, including capabilities and EOR.")]
+        public bool Verbose { get; init; }
+
+        /// <summary>
+        /// Gets the minimum severity for operational diagnostics.
+        /// </summary>
+        [CommandOption("--log-level <LEVEL>")]
+        [Description("debug, information (default), warning, error or none.")]
+        public LogLevel Level { get; init; } = LogLevel.Information;
+    }
+
+    /// <summary>
+    /// Starts the configured peers after successful argument parsing.
+    /// </summary>
+    internal sealed class RunCommand : AsyncCommand<RunSettings>
+    {
+        /// <inheritdoc/>
+        public override Task<int> ExecuteAsync(CommandContext context, RunSettings settings, CancellationToken cancellationToken)
+        {
+            return RunConfiguredAsync(settings, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Coordinates process shutdown and reports operational errors separately from usage errors.
+    /// </summary>
+    /// <param name="settings">Parsed CLI settings.</param>
+    /// <param name="cancellationToken">Cancellation from the command host.</param>
+    /// <returns>Zero on normal shutdown, one on startup or I/O failure.</returns>
+    private static async Task<int> RunConfiguredAsync(RunSettings settings, CancellationToken cancellationToken)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var level = settings.Verbose ? LogLevel.Debug : settings.Level;
+        ILogger<BgpPeerSessionManager> logger = level == LogLevel.None
+            ? NullLogger<BgpPeerSessionManager>.Instance
+            : new SpectreConsoleLogger(level);
         ConsoleCancelEventHandler cancel = (_, e) =>
         {
             e.Cancel = true;
@@ -63,7 +180,7 @@ internal static class Program
         Console.CancelKeyPress += cancel;
         try
         {
-            await RunAsync(Path.GetFullPath(path), commands, paths.GetValueOrDefault("--output"), stop);
+            await RunAsync(Path.GetFullPath(settings.Config), settings.Commands, settings.Output, stop, logger);
             return 0;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -72,13 +189,20 @@ internal static class Program
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException or SocketException or ArgumentException)
         {
-            Console.Error.WriteLine($"BgpGen: {ex.Message}");
+            // Even a silent benchmark must explain why the process is exiting unsuccessfully.
+            if (level == LogLevel.None)
+            {
+                Console.Error.WriteLine($"BgpGen: {ex.Message}");
+            }
+            else
+            {
+                BgpLog.Fatal(logger, ex.Message);
+            }
             return 1;
         }
         finally
         {
             Console.CancelKeyPress -= cancel;
-            Trace.Listeners.Remove(trace);
         }
     }
 
@@ -89,7 +213,9 @@ internal static class Program
     /// <param name="commands">Enable JSON Lines command dispatch.</param>
     /// <param name="outputOverride">Optional receive dump for a single peer, relative to the working directory.</param>
     /// <param name="stop">Host shutdown signal.</param>
-    private static async Task RunAsync(string path, bool commands, string? outputOverride, CancellationTokenSource stop)
+    /// <param name="logger">Shared CLI diagnostic sink, independent of stdout and route dumps.</param>
+    private static async Task RunAsync(string path, bool commands, string? outputOverride, CancellationTokenSource stop,
+        ILogger<BgpPeerSessionManager> logger)
     {
         var peers = await PeerConfig.LoadAsync(path, stop.Token);
         if (outputOverride is not null)
@@ -129,7 +255,10 @@ internal static class Program
         {
             var rows = await BgpRouteCsvReader.ReadAnnouncementsAsync(routes, stop.Token).ToArrayAsync(stop.Token);
             datasets.Add(routes, Array.AsReadOnly(rows));
-            Console.Error.WriteLine($"Loaded {rows.Length} routes from {routes}.");
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                BgpLog.RoutesLoaded(logger, rows.Length, Path.GetRelativePath(directory, routes));
+            }
         }
 
         var live = commands ? new BgpLiveCommands(Console.Out) : null;
@@ -142,19 +271,18 @@ internal static class Program
             {
                 var listener = new BgpTcpListener(group.Key);
                 resources.Push(listener);
+                BgpLog.ListenerStarted(logger, listener.LocalEndPoint);
                 var inboxes = new Dictionary<IPAddress, Channel<Socket>>();
                 foreach (var (config, _, peer, open, routes, output) in group)
                 {
                     var source = new BgpRouteFileSource(routes, config.LocalAs == config.PeerAs) { Snapshot = datasets[routes] };
-                    var manager = new BgpPeerSessionManager { Passive = config.Passive, SessionUpdates = source.ReadUpdatesAsync, EndOfRib = config.EndOfRib,
-                        LiveCommands = live, PeerName = config.Name };
-                    manager.Established += (remote, outbound) =>
+                    var manager = new BgpPeerSessionManager(logger)
                     {
-                        Console.Error.WriteLine($"[{config.Name}] Established {peer.Address} AS {remote.MyAs} ({(outbound ? "outbound" : "inbound")}).");
-                    };
-                    manager.EndOfRibReceived += family =>
-                    {
-                        Console.Error.WriteLine($"[{config.Name}] Received {family} unicast End-of-RIB from {peer.Address}.");
+                        Passive = config.Passive,
+                        SessionUpdates = source.ReadUpdatesAsync,
+                        EndOfRib = config.EndOfRib,
+                        LiveCommands = live,
+                        PeerName = config.Name,
                     };
                     if (output is not null)
                     {
@@ -178,7 +306,6 @@ internal static class Program
                     }
                     var inbox = Channel.CreateBounded<Socket>(1);
                     inboxes.Add(peer.Address, inbox);
-                    Console.Error.WriteLine($"Listening on {listener.LocalEndPoint}; peer {config.Name} {peer}; passive={config.Passive}.");
                     workers.Add(manager.RunPeerAsync(listener.LocalEndPoint, inbox.Reader.ReadAsync, peer, open, config.PeerAs, stop.Token));
 
                 }
